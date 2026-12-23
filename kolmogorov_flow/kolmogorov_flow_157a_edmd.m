@@ -50,7 +50,7 @@ case 'project'
     for i = [TRN HO], [X{i},FE{i}] = projRun(root,i,steps,bt,dop,batch,maxTr); fprintf('run %d projected at rank %d (%d saves) (%.0f s)\n',i,bt.r,size(X{i},2),toc(T0)); end
     sel = cell(1,numel(rkAll)); for iR = 1:numel(rkAll), sel{iR} = rowsIn(bases{iR},bt); end
     assert(max(abs(X{1}(sel{1},:)-L.Bs{L.cfg.ranks == 200,1}(:,1:size(X{1},2))),[],'all') < 1e-8,'rank-200 coordinates differ from Code 71');
-    save(cf,'bases','X','FE','sel','rkAll','-v7.3'); fprintf('coordinates saved: %s (%.0f s)\n',cf,toc(T0));
+    tmp = [cf(1:end-4) '_tmp.mat']; save(tmp,'bases','X','FE','sel','rkAll','-v7.3'); movefile(tmp,cf,'f'); fprintf('coordinates saved: %s (%.0f s)\n',cf,toc(T0));
 %% ---------------------------------------------------------------- stage 2: one setting, 5 seeds, ridge grid
 case 'eval'
     r = str2double(getenv('C157_RANK')); N = str2double(getenv('C157_N')); sc = str2double(getenv('C157_SCALE'));
