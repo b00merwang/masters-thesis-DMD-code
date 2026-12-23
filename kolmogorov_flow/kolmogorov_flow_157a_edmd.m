@@ -59,6 +59,7 @@ case 'eval'
     fprintf('rank %d N %d scale %g: ridge %s, Q20 %s (%.0f s) -> %s\n',r,N,sc,mat2str(v.lam),mat2str(v.q,5),toc(T0),f);
 %% ---------------------------------------------------------------- stage 3: the rule
 case 'choose'
+    assert(isfile(cf),'%s does not exist: the projection stage has not finished',cf);
     logs = {}; mf = fullfile(out,'missing.txt'); rf = fullfile(out,'refit.txt'); if isfile(mf), delete(mf); end; if isfile(rf), delete(rf); end
     ext = {@(v,dr) extRank(v,dr,rkAll), @(v,dr) extPow2Mem(v,dr,v,memCap,max(rkAll)), @(v,dr) extPow2(v,dr,sc0,maxExtS)};
     [gE,RE,miss] = gridSearchFiles({rk0,N0,sc0},ext,ed,[]);
