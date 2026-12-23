@@ -38,6 +38,8 @@ def neighbours(v, lad, grid):
 
 
 def main():
+    if os.path.exists("missing157d.txt"):
+        os.remove("missing157d.txt")  # a list from an earlier run is never acted on twice
     G = [list(LR0), list(K0), list(ST0)]
     while True:
         res, missing = {}, []
