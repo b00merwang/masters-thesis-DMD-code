@@ -3,8 +3,8 @@ steps, on hold-out Q20 of seed-1 networks. Reads Code 156's 100k-step results (s
 (sel157_lr*_{K}k_s*.json). Writes missing157d.txt with the jobs still needed, one per line:
   train <lr_tag> <steps> <seed>     select <lr_tag> <steps> <sampling steps>
 or, once the choice is settled and all 5 seeds are trained, choice157d.json.
-Extensions: learning rate x2 or /2 (at most two beyond 1e-4..4e-4), training steps x2 or /2 (from 50k; 400k is over
-the 24-hour cap at 0.33 s per step), sampling steps 10 below 20 and 200 above 100."""
+Extensions: learning rate x2 or /2 (at most two beyond 1e-4..4e-4), training steps x2 or /2 (down to 25k; 400k is over
+the 24-hour cap at 0.334 s per step), sampling steps 10 below 20 and 200 above 100."""
 import glob, json, os, re
 
 LR0, K0, ST0 = ["1e-4", "2e-4", "4e-4"], [100000, 200000], [20, 50, 100]
