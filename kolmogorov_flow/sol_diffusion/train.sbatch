@@ -8,8 +8,7 @@
 #SBATCH -t 0-08:00:00
 #SBATCH -o logs/train_%A_%a.out
 #SBATCH --array=0-2
-module load mamba/latest
-source activate kfdiff
+source env.sh
 LRS=(1e-4 2e-4 4e-4)
 LR=${LR:-${LRS[$SLURM_ARRAY_TASK_ID]}}
 python train.py --lr $LR --out runs/lr$LR
