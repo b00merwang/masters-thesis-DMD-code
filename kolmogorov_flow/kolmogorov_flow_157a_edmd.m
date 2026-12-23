@@ -53,7 +53,7 @@ case 'project'
 case 'eval'
     r = str2double(getenv('C157_RANK')); N = str2double(getenv('C157_N')); sc = str2double(getenv('C157_SCALE'));
     C = load(cf); D = dataFor(C,r,TRN,HO,H);
-    v = lamExtend(@(l) rfEval(ty,sc,N,1:NS,l,D),lamR,lamRc); f = evalFile(ed,r,N,sc); save(f,'v','-v7');
+    v = lamExtend(@(l) rfEval(ty,sc,N,1:NS,l,D),lamR,lamRc); f = evalFile(ed,r,N,sc); saveAtomic(f,v);
     fprintf('rank %d N %d scale %g: ridge %s, Q20 %s (%.0f s) -> %s\n',r,N,sc,mat2str(v.lam),mat2str(v.q,5),toc(T0),f);
 %% ---------------------------------------------------------------- stage 3: the rule, refits, two-scale, models saved
 case 'choose'
@@ -119,7 +119,7 @@ function f = evalFile(ed,r,N,sc), f = fullfile(ed,sprintf('R_%d_%d_%s.mat',r,N,s
 function v = evalOrFit(ed,vv,ty,NS,lamR,lamRc,C,TRN,HO,H)
 f = evalFile(ed,vv(1),vv(2),vv(3)); if isfile(f), S = load(f,'v'); v = S.v; return; end
 fprintf('   evaluating rank %d N %d scale %g here (grid extension)\n',vv); D = dataFor(C,vv(1),TRN,HO,H);
-v = lamExtend(@(l) rfEval(ty,vv(3),vv(2),1:NS,l,D),lamR,lamRc); save(f,'v','-v7');
+v = lamExtend(@(l) rfEval(ty,vv(3),vv(2),1:NS,l,D),lamR,lamRc); saveAtomic(f,v);
 end
 function [G,R,miss] = gridSearchFiles(G,ext,ed,inl)
 % Code 150's gridSearch, reading each setting's result from its eval file. A setting without a file is returned in
@@ -144,6 +144,7 @@ while true
     if ~added, break; end
 end
 end
+function saveAtomic(f,v), tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'v','-v7'); movefile(tmp,f,'f'); end
 function rows = rowsIn(b,bt)
 rows = [];
 for t = 1:numel(b.blocks)

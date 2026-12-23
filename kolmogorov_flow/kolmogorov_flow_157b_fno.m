@@ -1,0 +1,260 @@
+% Code 157b: Fourier neural operator for the Code 157 head-to-head comparison (PROTOCOL_157_head_to_head.md): Code
+% 154's network, data (64 x 64 velocity band), loss and optimizer, with training length and width opened up to the
+% common caps (1 A100 80 GB and 24 hours per network) and tuned on runs 8+9 by Code 150's rule. Stages (C157_MODE):
+% 'prep' reads the training and hold-out runs once; 'train' trains one network (C157_M modes, C157_W width, C157_P
+% passes over the training windows, C157_SEED) with a checkpoint every 30 minutes, scores it on hold-out and saves it;
+% 'choose' applies the rule in three steps (A: length at Code 154's architecture; B: modes x width at A's length; C:
+% length again at B's choice), then the chosen setting on 5 seeds. A setting without a result is listed in missing.txt
+% and the Sol wrapper trains all of them in parallel and reruns 'choose'. No sealed run is read here.
+% Dry run (C157_DRY=1): tiny networks, 600 saves per run, short training.
+clear; clc;
+root = fullfile(userpath,'drive_mirror'); addpath(fullfile(userpath,'masters-thesis-DMD','diablo_matlab'));
+DRY = strcmp(getenv('C157_DRY'),'1'); MODE = getenv('C157_MODE'); dc = diablo_config('case1'); dop = diablo_operators(dc);
+out = fullfile(root,'long_157b'); if DRY, out = fullfile(root,'long_157b_dry'); end; if ~isfolder(out), mkdir(out); end; ed = fullfile(out,'nets'); if ~isfolder(ed), mkdir(ed); end
+L = load(fullfile(root,'long_71','long_71_bases.mat'),'steps'); steps = L.steps;
+TRN = [1 2 10 11 12 13 14 15]; HO = [8 9]; NS = 5; maxTr = Inf; ng = 64; H = 40; capH = 24; ckMin = 30;
+pA0 = [1 2 4 8 16]; pLo = 0.25; mStep = 4; mLo = 4; mHi = ng/2; wLad = [8 16 32 64 96 128];
+cfg = struct('depth',4,'batch',16,'R',4,'lr',1e-3,'proj',128); cfg.gpu = canUseGPU();
+if DRY
+    maxTr = 600; pA0 = [0.02 0.04 0.08]; pLo = 0.01; mStep = 2; mLo = 2; mHi = 8; wLad = [4 8 16]; cfg.proj = 16; cfg.batch = 8; capH = 1; ckMin = 0.05;
+    fprintf('DRY RUN: tiny networks, 600 saves per run, short training\n');
+end
+k = 256; batch = 50; T0 = tic; sc = (k/ng)^2; pf = fullfile(out,'prep_157b.mat');
+switch MODE
+%% ---------------------------------------------------------------- stage 1: data (as Code 154)
+case 'prep'
+    V = cell(1,15); FE = cell(1,15);
+    for i = [TRN HO], [V{i},FE{i}] = readV(root,i,steps,dop,batch,maxTr,ng); fprintf('run %d read (%d saves) (%.0f s)\n',i,size(V{i},4),toc(T0)); end
+    Qc = readQ(root,1,steps{1}(5),dop); Vc = downsample(Qc,ng); eFine = sum(Qc.^2); eBand = sc*sum(double(Vc).^2,'all');
+    fprintf('band check: %dx%d band holds %.4f of the energy\n',ng,ng,eBand/eFine); assert(eBand <= eFine*(1+1e-9),'band energy exceeds the field energy');
+    Vall = cat(4,V{TRN}); vm = mean(Vall,[1 2 4]); vs = sqrt(mean((Vall-vm).^2,[1 2 4])); clear Vall
+    idx = []; for i = TRN, n = size(V{i},4); idx = [idx; repmat(i,n-cfg.R,1) (1:n-cfg.R)']; end %#ok<AGROW>
+    org = cell(1,15); for i = HO, org{i} = 51:20:size(V{i},4)-H; end
+    save(pf,'V','FE','vm','vs','idx','org','-v7.3'); fprintf('%d training windows of %d steps; saved %s (%.0f s)\n',size(idx,1),cfg.R,pf,toc(T0));
+%% ---------------------------------------------------------------- stage 2: one network
+case 'train'
+    m = str2double(getenv('C157_M')); w = str2double(getenv('C157_W')); p = str2double(getenv('C157_P')); seed = str2double(getenv('C157_SEED'));
+    Dv = loadDv(pf,HO,sc); nIt = max(20,round(p*size(Dv.idx,1)/cfg.batch)); f = netFile(ed,m,w,p,seed);
+    if ~cfg.gpu && ~DRY, error('no GPU available'); end
+    ck = [f(1:end-4) '_ckpt.mat'];
+    if ~isfile(ck)
+        Pt = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,2,seed,m,'',Inf); tic; Pt = fnoTrain157(Pt,Dv,cfg,20,seed,m,'',Inf); tIt = toc/20; clear Pt
+        tPred = nIt*tIt/3600; fprintf('modes %d width %d, %g passes = %d iterations, %.3f s per iteration -> %.1f hours (cap %g)\n',m,w,p,nIt,tIt,tPred,capH);
+        if tPred > capH, v = struct('q',Inf,'capped',true,'tPred',tPred,'nIt',nIt,'tf',NaN,'Y',[],'M',[]); saveAtomic(f,v); fprintf('over the %g-hour cap: not trained\n',capH); return; end
+    end
+    if DRY
+        ckT = [f(1:end-4) '_rtest.mat']; if isfile(ckT), delete(ckT); end
+        Pa = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,40,seed,m,'',Inf); fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,40,seed,m,ckT,0,20);
+        Pb = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,40,seed,m,ckT,0); fn = fieldnames(rmfield(Pa,{'m','depth'}));
+        dd = max(cellfun(@(x) max(abs(Pa.(x)(:)-Pb.(x)(:)))/max(abs(Pa.(x)(:))+eps),fn)); fprintf('checkpoint test: stopped at 20 of 40 iterations and resumed; relative difference to an uninterrupted run %.2e\n',dd);
+        assert(dd < 1e-6,'resumed training differs from uninterrupted training'); delete(ckT); clear Pa Pb
+    end
+    tic; M = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,nIt,seed,m,ck,ckMin); tf = toc;
+    Y = cell(1,15); for i = HO, Y{i} = fnoFore(M,Dv.Vn{i}(:,:,:,Dv.org{i}),20,cfg); end
+    q = Inf; if all(cellfun(@(y) all(isfinite(y(:))),Y(HO))), q = fnoQ(Y,Dv,HO,Dv.org,20); end
+    v = struct('q',q,'capped',false,'tPred',NaN,'nIt',nIt,'tf',tf,'Y',{Y},'M',M); saveAtomic(f,v); if isfile(ck), delete(ck); end
+    fprintf('FNO modes %d width %d, %g passes (%d iterations), seed %d: hold-out Q20 %.4f (%.0f s) -> %s\n',m,w,p,nIt,seed,q,tf,f);
+%% ---------------------------------------------------------------- stage 3: the rule
+case 'choose'
+    mf = fullfile(out,'missing.txt'); if isfile(mf), delete(mf); end
+    Dv = loadDv(pf,HO,sc); nWin = size(Dv.idx,1);
+    if DRY, m154 = 4; w154 = 8; it154 = NaN; else, S154 = load(fullfile(root,'long_154','choices_154.mat'),'ch'); m154 = S154.ch.modes; w154 = S154.ch.width; it154 = S154.ch.iters; end
+    logs = {sprintf('start: Code 154 chose modes %d, width %d (%d iterations, %.2f passes over the %d training windows)',m154,w154,it154,it154*cfg.batch/nWin,nWin)};
+    rd = @(vv) readNet(ed,vv(1),vv(2),vv(3),1);
+    % step A: training length at Code 154's architecture
+    [gA,RA,miss] = searchFiles({pA0},{@(v,dr) extPow2Lo(v,dr,pLo)},@(v) rd([m154 w154 v]),@(v) [m154 w154 v 1]);
+    if ~isempty(miss), writeMissing(mf,miss); return; end
+    [qA,vA] = bestCombo(gA,RA); assert(isfinite(qA),'step A: no finite setting'); pA = vA;
+    logs{end+1} = sprintf('step A (modes %d, width %d): passes %s -> %g passes, hold-out Q20 %.4f%s%s',m154,w154,mat2str(gA{1}),pA,qA,edgeTxt(pA,gA{1},'passes'),capTxt(RA,gA,1)); fprintf('%s\n',logs{end});
+    % step B: modes x width at step A's length
+    mG = unique(min(max(m154+[-mStep 0 mStep],mLo),mHi)); iw = find(wLad == w154); wG = wLad(max(1,iw-1):min(numel(wLad),iw+1));
+    extB = {@(v,dr) extStepLim(v,dr,mStep,mLo,mHi), @(v,dr) extLadder(v,dr,wLad)};
+    [gB,RB,miss] = searchFiles({mG,wG},extB,@(v) rd([v pA]),@(v) [v pA 1]);
+    if ~isempty(miss), writeMissing(mf,miss); return; end
+    [qB,vB] = bestCombo(gB,RB); assert(isfinite(qB),'step B: no finite setting');
+    logs{end+1} = sprintf('step B (%g passes): modes %s x width %s -> modes %d, width %d, hold-out Q20 %.4f%s%s%s',pA,mat2str(gB{1}),mat2str(gB{2}),vB,qB,edgeTxt(vB(1),gB{1},'modes'),edgeTxt(vB(2),gB{2},'width'),capTxt(RB,gB,2)); fprintf('%s\n',logs{end});
+    % step C: training length again at step B's architecture
+    [gC,RC,miss] = searchFiles({pA*[0.5 1 2]},{@(v,dr) extPow2Lo(v,dr,pLo)},@(v) rd([vB v]),@(v) [vB v 1]);
+    if ~isempty(miss), writeMissing(mf,miss); return; end
+    [qC,pC] = bestCombo(gC,RC); assert(isfinite(qC),'step C: no finite setting');
+    logs{end+1} = sprintf('step C (modes %d, width %d): passes %s -> %g passes, hold-out Q20 %.4f%s%s',vB,mat2str(gC{1}),pC,qC,edgeTxt(pC,gC{1},'passes'),capTxt(RC,gC,1)); fprintf('%s\n',logs{end});
+    % final: 5 seeds of the chosen setting (seed 1 reused); forecast = seed mean
+    miss = zeros(0,4); for s = 1:NS, if ~isfile(netFile(ed,vB(1),vB(2),pC,s)), miss(end+1,:) = [vB pC s]; end, end %#ok<AGROW>
+    if ~isempty(miss), writeMissing(mf,miss); return; end
+    Ym = cell(1,15); for i = HO, Ym{i} = 0; end; tfs = zeros(1,NS); files = cell(1,NS);
+    for s = 1:NS, files{s} = netFile(ed,vB(1),vB(2),pC,s); S = load(files{s},'v'); tfs(s) = S.v.tf; for i = HO, Ym{i} = Ym{i}+S.v.Y{i}/NS; end, clear S, end
+    S1 = load(files{1},'v'); Yc = cell(1,15); for i = HO, Yc{i} = fnoFore(S1.v.M,Dv.Vn{i}(:,:,:,Dv.org{i}),20,cfg); end
+    q1 = fnoQ(Yc,Dv,HO,Dv.org,20); fprintf('saved seed-1 network re-scored: %.6f (stored %.6f)\n',q1,S1.v.q); assert(abs(q1-S1.v.q) <= 1e-4*S1.v.q,'saved network does not reproduce its hold-out score');
+    q5 = fnoQ(Ym,Dv,HO,Dv.org,20);
+    ch = struct('modes',vB(1),'width',vB(2),'passes',pC,'iters',S1.v.nIt,'q1',qC,'q',q5,'tf',tfs,'files',{files},'gA',{gA},'gB',{gB},'gC',{gC});
+    logs{end+1} = sprintf('final (%d seeds): modes %d, width %d, %g passes: hold-out Q20 %.4f (seed 1: %.4f); training %.1f hours per network',NS,vB,pC,q5,qC,mean(tfs)/3600); fprintf('%s\n',logs{end});
+    save(fullfile(out,'choices_157b.mat'),'ch','logs','-v7'); fprintf('Code 157b choices fixed (%.0f s)\n',toc(T0));
+otherwise
+    error('set C157_MODE to prep, train or choose');
+end
+
+% ============================================================== Code 157b helpers
+function [V,fe] = readV(root,i,steps,dop,batch,maxTr,ng)
+if i <= 4 && ~isempty(steps), s = steps{i}; else, s = stepsOf(root,i); end
+s = s(1:min(end,maxTr)); n = numel(s); V = zeros(ng,ng,2,n,'single'); fe = zeros(1,n);
+for f = 1:batch:n, c = f:min(f+batch-1,n); Q = readQ(root,i,s(c),dop); fe(c) = sum(Q.^2,1); V(:,:,:,c) = single(downsample(Q,ng)); end
+end
+function Dv = loadDv(pf,HO,sc)
+S = load(pf); Vn = cell(1,numel(S.V)); for i = 1:numel(S.V), if ~isempty(S.V{i}), Vn{i} = (S.V{i}-S.vm)./S.vs; end, end
+Dv = struct('Vn',{Vn},'V',{S.V},'FE',{S.FE},'vm',S.vm,'vs',S.vs,'HO',HO,'org',{S.org},'idx',S.idx,'sc',sc);
+end
+function f = netFile(ed,m,w,p,seed), f = fullfile(ed,sprintf('net_m%d_w%d_p%s_s%d.mat',m,w,strrep(sprintf('%.12g',p),'.','p'),seed)); end
+function v = readNet(ed,m,w,p,seed)
+f = netFile(ed,m,w,p,seed); if ~isfile(f), v = []; return; end
+S = load(f,'v'); v = struct('q',S.v.q,'lam',1,'capped',S.v.capped);
+end
+function [G,R,miss] = searchFiles(G,ext,getV,missRow)
+% Code 150's gridSearch over saved results; settings without a result are returned in miss (trained in parallel by
+% the Sol wrapper, then this stage reruns). A setting over the time cap counts as not finite.
+R = containers.Map(); miss = zeros(0,4);
+while true
+    C = allCombos(G);
+    for c = 1:size(C,1), kk = keyOf(C(c,:)); if isKey(R,kk), continue; end, v = getV(C(c,:)); if isempty(v), miss(end+1,:) = missRow(C(c,:)); else, R(kk) = v; end, end %#ok<AGROW>
+    if ~isempty(miss), return; end
+    [~,bv] = bestCombo(G,R); added = false;
+    for dm = 1:numel(G)
+        v = G{dm};
+        if bv(dm) == v(1), nv = ext{dm}(v(1),-1); if ~isnan(nv), G{dm} = [nv v]; added = true; end
+        elseif bv(dm) == v(end), nv = ext{dm}(v(end),1); if ~isnan(nv), G{dm} = [v nv]; added = true; end
+        end
+    end
+    if ~added, break; end
+end
+end
+function saveAtomic(f,v), tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'v','-v7.3'); movefile(tmp,f,'f'); end
+function writeMissing(mf,miss)
+fid = fopen(mf,'w'); fprintf(fid,'%d %d %.12g %d\n',miss'); fclose(fid);
+fprintf('%d networks not yet trained (listed in %s); the Sol wrapper trains them and reruns this stage\n',size(miss,1),mf);
+end
+function s = capTxt(R,G,d)
+s = ''; C = allCombos(G);
+for c = 1:size(C,1), v = R(keyOf(C(c,:))); if v.capped, s = [s sprintf(' [%s over the 24-hour cap]',mat2str(C(c,:)))]; end, end %#ok<AGROW>
+end
+function nv = extPow2Lo(v,dr,lo), nv = v*2^dr; if nv < lo*(1-1e-9), nv = NaN; end, end
+function nv = extStepLim(v,dr,st,lo,hi), nv = v+dr*st; if nv < lo || nv > hi, nv = NaN; end, end
+function nv = extLadder(v,dr,lad), i = find(lad == v)+dr; if isempty(i) || i < 1 || i > numel(lad), nv = NaN; else, nv = lad(i); end, end
+function P = fnoTrain157(P,Dv,cfg,nIt,seed,m,ck,ckMin,stopAt)
+% Code 154's fnoTrain with a checkpoint (parameters, Adam state, iteration and random-number state) every ckMin
+% minutes, resumed if present, so a stopped job continues exactly where it was. stopAt (dry-run test only) saves a
+% checkpoint at that iteration and returns, as if the job had been stopped.
+if nargin < 9, stopAt = Inf; end
+rng(1000+seed); avg = []; avgsq = []; N = size(Dv.idx,1); it0 = 1; tck = tic;
+if ~isempty(ck) && isfile(ck)
+    S = load(ck); P = structfun(@(x) dlarray(onDev(x,cfg)),S.P,'UniformOutput',false); avg = structfun(@(x) dlarray(onDev(x,cfg)),S.avg,'UniformOutput',false);
+    avgsq = structfun(@(x) dlarray(onDev(x,cfg)),S.avgsq,'UniformOutput',false); it0 = S.it+1; rng(S.rs); fprintf('     resumed at iteration %d\n',it0);
+end
+for it = it0:nIt
+    j = Dv.idx(randi(N,cfg.batch,1),:); X0 = zeros(size(Dv.Vn{j(1,1)},1),size(Dv.Vn{j(1,1)},2),2,cfg.batch,'single'); T = zeros([size(X0) cfg.R],'single');
+    for b = 1:cfg.batch, X0(:,:,:,b) = Dv.Vn{j(b,1)}(:,:,:,j(b,2)); for r = 1:cfg.R, T(:,:,:,b,r) = Dv.Vn{j(b,1)}(:,:,:,j(b,2)+r); end, end
+    [loss,g] = dlfeval(@fnoLoss,P,dlarray(onDev(double(X0),cfg)),dlarray(onDev(double(T),cfg)),m,cfg.depth); [P,avg,avgsq] = adamupdate(P,g,avg,avgsq,it,oneCycle(it,nIt,cfg.lr));
+    if mod(it,max(1,round(nIt/5))) == 0, fprintf('     seed %d iteration %d/%d loss %.4f\n',seed,it,nIt,double(gather(extractdata(loss)))); end
+    if ~isempty(ck) && (toc(tck) > 60*ckMin || it == stopAt) && it < nIt
+        gx = @(s) structfun(@(x) gather(extractdata(x)),s,'UniformOutput',false); Sv = struct('P',gx(P),'avg',gx(avg),'avgsq',gx(avgsq),'it',it,'rs',rng);
+        tmp = [ck(1:end-4) '_tmp.mat']; save(tmp,'-struct','Sv','-v7.3'); movefile(tmp,ck,'f'); tck = tic;
+        if it == stopAt, P = []; return; end
+    end
+end
+P = structfun(@(x) gather(extractdata(x)),P,'UniformOutput',false); P.m = m; P.depth = cfg.depth;
+end
+
+% ============================================================== helpers shared with Code 154 (copied unchanged)
+function V = downsample(Q,ng)
+k = 256; n = size(Q,2); F = fft2(reshape(Q,k,k,2,n)); h = ng/2-1; keep = [1:h+1, k-h+1:k];
+G = zeros(ng,ng,2,n); kk = [1:h+1, ng-h+1:ng]; G(kk,kk,:,:) = F(keep,keep,:,:); V = real(ifft2(G))*(ng/k)^2;
+end
+function P = fnoInit(m,w,cfg,seed)
+rng(seed); P = struct(); P.Wl = randn(w,2)/sqrt(2); P.bl = zeros(w,1);
+for l = 1:cfg.depth
+    P.(sprintf('Sr%d',l)) = randn(m,m,w,w,4)/(w*w); P.(sprintf('Si%d',l)) = randn(m,m,w,w,4)/(w*w);
+    P.(sprintf('Wp%d',l)) = randn(w,w)/sqrt(w); P.(sprintf('bp%d',l)) = zeros(w,1);
+end
+P.W1 = randn(cfg.proj,w)/sqrt(w); P.b1 = zeros(cfg.proj,1); P.W2 = randn(2,cfg.proj)/sqrt(cfg.proj)*0.1; P.b2 = zeros(2,1);
+P = structfun(@(x) dlarray(onDev(x,cfg)),P,'UniformOutput',false);
+end
+function Y = fnoStep(P,Xin,m,depth)
+[n1,n2,~,B] = size(Xin); x = pw(P.Wl,P.bl,Xin); w = size(x,3); m2 = 2*m; [A1r,A1i,B1r,B1i] = dftMats(n1,m); [A2r,A2i,B2r,B2i] = dftMats(n2,m);
+for l = 1:depth
+    X2 = reshape(x,n1,[]); Tr = reshape(A1r*X2,m2,n2,[]); Ti = reshape(A1i*X2,m2,n2,[]);
+    Fr = pagemtimes(Tr,A2r.')-pagemtimes(Ti,A2i.'); Fi = pagemtimes(Tr,A2i.')+pagemtimes(Ti,A2r.');
+    Xr = reshape(permute(reshape(Fr,m2,m2,w,B),[4 3 1 2]),B,w,[]); Xi = reshape(permute(reshape(Fi,m2,m2,w,B),[4 3 1 2]),B,w,[]);
+    Wr = blk(P.(sprintf('Sr%d',l))); Wi = blk(P.(sprintf('Si%d',l))); Wr = reshape(permute(Wr,[3 4 1 2]),w,w,[]); Wi = reshape(permute(Wi,[3 4 1 2]),w,w,[]);
+    Yr = permute(reshape(pagemtimes(Xr,Wr)-pagemtimes(Xi,Wi),B,w,m2,m2),[3 4 2 1]); Yi = permute(reshape(pagemtimes(Xr,Wi)+pagemtimes(Xi,Wr),B,w,m2,m2),[3 4 2 1]);
+    Y2r = reshape(Yr,m2,[]); Y2i = reshape(Yi,m2,[]); Zr = reshape(B1r*Y2r-B1i*Y2i,n1,m2,[]); Zi = reshape(B1r*Y2i+B1i*Y2r,n1,m2,[]);
+    xs = reshape(pagemtimes(Zr,B2r.')-pagemtimes(Zi,B2i.'),n1,n2,w,B);
+    x = xs+pw(P.(sprintf('Wp%d',l)),P.(sprintf('bp%d',l)),x); if l < depth, x = gelu(x); end
+end
+Y = Xin+pw(P.W2,P.b2,gelu(pw(P.W1,P.b1,x)));
+end
+function [Ar,Ai,Br,Bi] = dftMats(n,m)
+kk = [0:m-1, n-m:n-1]; a = 0:n-1; E = exp(-2i*pi*(kk(:)*a)/n); Ar = real(E); Ai = imag(E); D = exp(2i*pi*(a(:)*kk)/n)/n; Br = real(D); Bi = imag(D);
+end
+function W = blk(S), W = cat(1,cat(2,S(:,:,:,:,1),S(:,:,:,:,2)),cat(2,S(:,:,:,:,3),S(:,:,:,:,4))); end
+function Y = fnoStepFFT(P,Xin,m,depth)
+[n1,n2,~,B] = size(Xin); x = pw(P.Wl,P.bl,Xin); w = size(x,3); rows = {1:m, n1-m+1:n1}; cols = {1:m, n2-m+1:n2};
+for l = 1:depth
+    Sr = P.(sprintf('Sr%d',l)); Si = P.(sprintf('Si%d',l)); Fx = fft2(x); Yc = cell(2,2); cb = 0;
+    for a = 1:2, for b = 1:2
+        cb = cb+1; Xc = Fx(rows{a},cols{b},:,:); Wc = complex(Sr(:,:,:,:,cb),Si(:,:,:,:,cb));
+        Xp = reshape(permute(Xc,[4 3 1 2]),B,w,m*m); Wp = reshape(permute(Wc,[3 4 1 2]),w,w,m*m);
+        Yc{a,b} = permute(reshape(pagemtimes(Xp,Wp),B,w,m,m),[3 4 2 1]);
+    end, end
+    zc = zeros(m,n2-2*m,w,B); Fy = cat(1,cat(2,Yc{1,1},zc,Yc{1,2}),zeros(n1-2*m,n2,w,B),cat(2,Yc{2,1},zc,Yc{2,2}));
+    x = real(ifft2(Fy))+pw(P.(sprintf('Wp%d',l)),P.(sprintf('bp%d',l)),x); if l < depth, x = gelu(x); end
+end
+Y = Xin+pw(P.W2,P.b2,gelu(pw(P.W1,P.b1,x)));
+end
+function y = pw(W,b,x), [n1,n2,ci,B] = size(x); y = reshape(permute(reshape(W*reshape(permute(x,[3 1 2 4]),ci,[])+b,[],n1,n2,B),[2 3 1 4]),n1,n2,[],B); end
+function y = gelu(x), y = 0.5*x.*(1+erf(x/sqrt(2))); end
+function a = onDev(a,cfg), if cfg.gpu, a = gpuArray(a); end, end
+function [loss,g] = fnoLoss(P,X0,T,m,depth)
+x = X0; loss = 0; R = size(T,5);
+for r = 1:R, x = fnoStep(P,x,m,depth); Tr = T(:,:,:,:,r); loss = loss+mean(sqrt(sum((x-Tr).^2,[1 2 3]))./(sqrt(sum(Tr.^2,[1 2 3]))+1e-6),'all'); end
+loss = loss/R; g = dlgradient(loss,P);
+end
+function Y = fnoFore(M,X0,H,cfg)
+P = structfun(@(x) onDev(x,cfg),rmfield(M,{'m','depth'}),'UniformOutput',false); B = size(X0,4); Y = zeros(size(X0,1),size(X0,2),2,B,H,'single'); x = double(X0); ch = 64;
+for f = 1:ch:B
+    c = f:min(f+ch-1,B); xx = onDev(x(:,:,:,c),cfg);
+    for h = 1:H, xx = fnoStep(P,xx,M.m,M.depth); Y(:,:,:,c,h) = gather(single(xx)); end
+end
+end
+function q = fnoQ(Y,Dv,HO,org,hh)
+v = [];
+for i = HO
+    for j = 1:numel(org{i})
+        o = org{i}(j); Fv = double(squeeze(Y{i}(:,:,:,j,1:hh))).*double(Dv.vs)+double(Dv.vm); Tv = double(Dv.V{i}(:,:,:,o+(1:hh))); fe = Dv.FE{i}(o+(1:hh));
+        e = Dv.sc*squeeze(sum((Fv-Tv).^2,[1 2 3]))'+fe-Dv.sc*squeeze(sum(Tv.^2,[1 2 3]))'; v(end+1) = sqrt(sum(e)/sum(fe)); %#ok<AGROW>
+    end
+end
+q = sqrt(mean(v.^2));
+end
+function lr = oneCycle(it,total,lmax)
+w = max(1,round(0.3*total));
+if it <= w, lr = lmax*(0.04+0.96*it/w); else, lr = max(lmax*0.5*(1+cos(pi*(it-w)/max(1,total-w))),1e-6); end
+end
+function C = allCombos(G)
+n = numel(G); ix = cell(1,n); [ix{:}] = ndgrid(G{:}); C = zeros(numel(ix{1}),n); for d = 1:n, C(:,d) = ix{d}(:); end
+end
+function [best,bv,lb] = bestCombo(G,R)
+C = allCombos(G); best = inf; bv = C(1,:); lb = NaN;
+for c = 1:size(C,1), s = R(keyOf(C(c,:))); [mq,a] = min(s.q); if mq < best, best = mq; bv = C(c,:); lb = s.lam(a); end, end
+end
+function k = keyOf(v), k = sprintf('%.12g,',v); k = k(1:end-1); end
+function s = edgeTxt(v,g,name)
+if numel(g) > 1 && v ~= g(1) && v ~= g(end), s = ''; else, s = sprintf(' [%s %g at the end of its grid]',name,v); end
+end
+function s = stepsOf(root,i)
+d = dir(fullfile(root,sprintf('long_run_%d',i),'diablo.saved.*')); s = sort(cellfun(@(x) str2double(x(end-6:end)),{d.name})); s = s(251:end);
+end
+function Q = readQ(root,i,ts,op)
+Q = zeros(2*256*256,numel(ts));
+for j = 1:numel(ts)
+    s = diablo_restart('read',fullfile(root,sprintf('long_run_%d',i),sprintf('diablo.saved.%07d',ts(j))));
+    Q(:,j) = [reshape(diablo_transform('inverse',s.u_hat,op),[],1); reshape(diablo_transform('inverse',s.w_hat,op),[],1)];
+end
+end
