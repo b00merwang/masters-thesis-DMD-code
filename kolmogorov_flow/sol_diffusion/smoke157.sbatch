@@ -21,7 +21,7 @@ grep -q "resumed from step 10" logs/smoke157_resume.txt
 python - <<'PY'
 import h5py
 with h5py.File("kf128_trainval.h5", "r") as f, h5py.File("kf_smoke35.h5", "w") as g:
-    g["run_35/V"] = f["run_8/V"][:400]; g["run_35/FE"] = f["run_8/FE"][..., :400] if f["run_8/FE"].ndim > 1 else f["run_8/FE"][:400]
+    import numpy as np; g["run_35/V"] = f["run_8/V"][:400]; g["run_35/FE"] = np.asarray(f["run_8/FE"]).ravel()[:400]
     for k in ("mean", "std", "dmean", "dstd"): g[f"stats/{k}"] = f[f"stats/{k}"][()]
 PY
 python forecast157.py --model runs157/smoke/model.pt --data kf_smoke35.h5 --run 35 --steps 4 --seed 1 --members 2 --group 2 --free_run --smoke --out test157_smoke
