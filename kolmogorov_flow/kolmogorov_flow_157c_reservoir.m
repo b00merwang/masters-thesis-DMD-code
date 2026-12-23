@@ -2,19 +2,22 @@
 % (PROTOCOL_157_head_to_head.md): Code 155's model and rule, with the reservoir size extended by doubling up to the
 % common 480 GB memory cap. Step 1 (spectral radius, input scale, leak) is Code 155's choice, and its step-2 hold-out
 % evaluations (5,000, 10,000 and 20,000 nodes, 3 seeds, ridge rule) are reused from Code 155's state file. Stages
-% (C157_MODE): 'eval' evaluates one reservoir size (C157_NR) on 3 seeds over the ridge grid; 'final' fits one seed
-% (C157_SEED) of the chosen setting and saves it; 'choose' applies the rule and then combines the 5 final seeds.
-% Missing evaluations or seeds are listed in missing.txt for the Sol wrapper, which runs them in parallel and reruns
-% 'choose'. Coordinates are Code 157a's (rank-1000 rows of its rank-4000 projection). No sealed run is read here.
-% Dry run (C157_DRY=1): Code 157a's dry-run coordinates, tiny reservoirs.
+% (C157_MODE): 'eval' evaluates one reservoir size (C157_NR) on 3 seeds over the ridge grid, after checking that one
+% fit is predicted to take at most 24 hours (the common time cap); one fit per seed covers the whole capped ridge range,
+% and the ridge rule then reveals exactly the values Code 150's lamExtend would have evaluated; 'final' fits one seed
+% (C157_SEED) of the chosen setting and saves it; 'choose' checks that Code 155's cached evaluations are reproduced on
+% these coordinates, applies the rule and then combines the 5 final seeds. Missing evaluations or seeds are listed in
+% missing.txt for the Sol wrapper, which runs them in parallel and reruns 'choose'. Coordinates are Code 157a's
+% (rank-1000 rows of its rank-4000 projection). No sealed run is read here.
+% Dry run (C157_DRY=1): Code 157a's dry-run coordinates, tiny reservoirs, the same Sol jobs.
 clear; clc;
 root = fullfile(userpath,'drive_mirror');
 DRY = strcmp(getenv('C157_DRY'),'1'); MODE = getenv('C157_MODE');
 out = fullfile(root,'long_157c'); ca = fullfile(root,'long_157a'); if DRY, out = fullfile(root,'long_157c_dry'); ca = fullfile(root,'long_157a_dry'); end
 if ~isfolder(out), mkdir(out); end; ed = fullfile(out,'eval'); if ~isfolder(ed), mkdir(ed); end
 TRN = [1 2 10 11 12 13 14 15]; HO = [8 9]; NSr = 3; NS = 5; memCap = 480e9; H = 40; wu = 50;
-lamR = lits(-12:-3); lamRc = [1e-15 10]; NrB0 = [5000 10000 20000]; NrMax = Inf;
-if DRY, HO = [6 7]; NSr = 2; NrB0 = [100 200 400]; NrMax = 3200; end
+lamR = lits(-12:-3); lamRc = [1e-15 10]; lamAll = lits(round(log10(lamRc(1))):round(log10(lamRc(2)))); NrB0 = [5000 10000 20000]; NrLo = 1000; NrMax = Inf; capH = 24;
+if DRY, HO = [6 7]; NSr = 2; NrB0 = [100 200 400]; NrLo = 25; NrMax = 3200; end
 T0 = tic;
 C = load(fullfile(ca,'coords_157a.mat')); D = dataFor(C,1000,TRN,HO,H,wu);
 if DRY, v1 = [1.1 0.316 0.3]; Cm155 = containers.Map(); else
@@ -24,7 +27,13 @@ end
 switch MODE
 case 'eval'
     Nr = str2double(getenv('C157_NR')); f = evalFile(ed,Nr);
-    v = lamExtend(@(l) esnEval([Nr v1],1:NSr,l,D),lamR,lamRc); saveAtomic(f,v);
+    tPred = predictFit(Nr,v1,D); fprintf('reservoir %d nodes: one fit predicted to take %.1f hours (cap %g)\n',Nr,tPred,capH);
+    if DRY && Nr == 800, tPred = capH+1; fprintf('dry-run test of the time-cap path: predicted time set to %.1f hours\n',tPred); end
+    if tPred > capH
+        v = struct('q',Inf(1,numel(lamR)),'q1',Inf(1,numel(lamR)),'tf',NaN,'lam',lamR,'capped',true,'tPred',tPred); saveAtomic(f,v);
+        fprintf('reservoir %d nodes: over the %g-hour cap, not evaluated -> %s\n',Nr,capH,f); return
+    end
+    vAll = esnEval([Nr v1],1:NSr,lamAll,D); v = lamExtend(@(l) subLam(vAll,l),lamR,lamRc); v.capped = false; v.tPred = tPred; v.all = vAll; saveAtomic(f,v);
     fprintf('reservoir %d nodes: ridge %s, Q20 %s (%.0f s) -> %s\n',Nr,mat2str(v.lam),mat2str(v.q,5),toc(T0),f);
 case 'final'
     S = load(fullfile(out,'choice_157c.mat'),'ch'); ch = S.ch; q = str2double(getenv('C157_SEED')); f = finalFile(out,ch.Nr,q);
@@ -34,12 +43,13 @@ case 'final'
 case 'choose'
     mf = fullfile(out,'missing.txt'); if isfile(mf), delete(mf); end
     logs = {sprintf('step 1 (Code 155): rho %g, sigma %.3g, leak %g',v1)};
-    getV = @(Nr) getEval(ed,Nr,v1,Cm155,DRY,lamR,lamRc,NSr,D);
-    [g2,R2,miss] = searchFiles({NrB0},{@(v,dr) extNr(v,dr,NrMax,memCap)},getV);
+    reuseCheck(out,ed,v1,Cm155,NrB0(1),D,DRY);
+    getV = @(Nr) getEval(ed,Nr,v1,Cm155);
+    [g2,R2,miss] = searchFiles({NrB0},{@(v,dr) extNr(v,dr,NrLo,NrMax,memCap)},getV);
     if ~isempty(miss), writeMissing(mf,[miss zeros(numel(miss),1)],'eval'); return; end
     [q2,Nb,l2] = bestCombo(g2,R2); s2 = R2(keyOf(Nb)); assert(isfinite(q2),'step 2: no finite setting');
     ch = struct('Nr',Nb,'rho',v1(1),'sigma',v1(2),'leak',v1(3),'lam',l2,'q3',q2,'g2',{g2});
-    logs{end+1} = sprintf('step 2 (%d seeds): reservoir size %s -> %d, ridge %g, hold-out Q20 %.4f%s%s',NSr,mat2str(g2{1}),Nb,l2,q2,edgeTxt(Nb,g2{1},'size'),edgeTxt(l2,s2.lam,'ridge'));
+    logs{end+1} = sprintf('step 2 (%d seeds): reservoir size %s -> %d, ridge %g, hold-out Q20 %.4f%s%s%s',NSr,mat2str(g2{1}),Nb,l2,q2,edgeTxt(Nb,g2{1},'size'),edgeTxt(l2,s2.lam,'ridge'),capTxt(R2,g2{1}));
     fprintf('%s\n',logs{end}); for kk = keys(R2), sk = R2(kk{1}); fprintf('   size %s: ridge %s, Q20 %s\n',kk{1},mat2str(sk.lam),mat2str(sk.q,4)); end
     save(fullfile(out,'choice_157c.mat'),'ch','logs','-v7');
     miss = zeros(0,1); for q = 1:NS, if ~isfile(finalFile(out,ch.Nr,q)), miss(end+1,1) = q; end, end %#ok<AGROW>
@@ -67,12 +77,36 @@ D = struct('U',{U},'X',{X},'FE',{C.FE},'m',m,'s',s,'pre',p,'st',st,'TRN',TRN,'HO
 end
 function f = evalFile(ed,Nr), f = fullfile(ed,sprintf('R_%d.mat',Nr)); end
 function f = finalFile(out,Nr,q), f = fullfile(out,sprintf('final_%d_seed%d.mat',Nr,q)); end
-function v = getEval(ed,Nr,v1,Cm155,DRY,lamR,lamRc,NSr,D)
-% a reservoir size: Code 155's cached evaluation if it has one, else this code's eval file, else [] (missing); in the
-% dry run a missing size is evaluated here
+function v = getEval(ed,Nr,v1,Cm155)
+% a reservoir size: Code 155's cached evaluation if it has one, else this code's eval file, else [] (missing)
 kk = sprintf('B|%s|%s',keyOf(Nr),keyOf(v1)); if isKey(Cm155,kk), v = Cm155(kk); return; end
 f = evalFile(ed,Nr); if isfile(f), S = load(f,'v'); v = S.v; return; end
-if DRY, v = lamExtend(@(l) esnEval([Nr v1],1:NSr,l,D),lamR,lamRc); saveAtomic(f,v); else, v = []; end
+v = [];
+end
+function reuseCheck(out,ed,v1,Cm155,Nr,D,DRY)
+% before any reuse: Code 155's cached seed-1 evaluation at its smallest size, refitted here on Code 157a's coordinates,
+% must reproduce to 1e-6 relative (dry run: this code's own evaluation file, once it exists). Done once.
+cf = fullfile(out,'reuse_check_157c.mat'); if isfile(cf), return; end
+kk = sprintf('B|%s|%s',keyOf(Nr),keyOf(v1));
+if DRY, f = evalFile(ed,Nr); if ~isfile(f), return; end; S = load(f,'v'); c = S.v; src = 'this code''s dry-run evaluation';
+else, assert(isKey(Cm155,kk),'Code 155''s state file has no step-2 evaluation at %d nodes',Nr); c = Cm155(kk); src = 'Code 155''s cached evaluation'; end
+ok = isfinite(c.q1); v = esnEval([Nr v1],1,c.lam(ok),D); d = max(abs(v.q-c.q1(ok))./c.q1(ok));
+fprintf('reuse check: %d nodes, seed 1, ridge %s: Q20 %s here vs %s in %s; largest relative difference %.2e\n',Nr,mat2str(c.lam(ok)),mat2str(v.q,6),mat2str(c.q1(ok),6),src,d);
+assert(d <= 1e-6,'Code 155''s cached evaluations are not reproduced on Code 157a''s coordinates: stop and ask Brandon');
+save(cf,'v','c','d','-v7');
+end
+function w = subLam(v,l), ix = arrayfun(@(x) li(v.lam,x),l); w = struct('q',v.q(ix),'q1',v.q1(ix),'tf',v.tf,'lam',l); end
+function t = predictFit(Nr,v1,D)
+% predicted wall-clock hours of one fit (one seed, one ridge value) on this node: reservoir updates timed over 200 steps,
+% Gram accumulation and Cholesky factorization from their flop counts at dense rates measured here
+E = esnMake(Nr,v1(1),v1(2),v1(3),size(D.U{D.TRN(1)},1),D.pre,1); Z = D.U{D.TRN(1)}(:,1:201); tic; esnRun(E,Z,zeros(Nr,1)); tStep = toc/201;
+nT = sum(cellfun(@(u) size(u,2)-1,D.U(D.TRN))); nG = sum(cellfun(@(u) size(u,2)-1-D.wu,D.U(D.TRN))); n = Nr+size(Z,1);
+m0 = 12000; P = randn(m0,2000); tic; G = P*P'; rG = 2*m0^2*2000/toc; G = G+m0*eye(m0); tic; chol(G); rC = m0^3/3/toc; clear P G
+t = (nT*tStep+2*n^2*nG/rG+n^3/3/rC+2*n^2*size(Z,1)/rC)/3600;
+fprintf('   timing: %.4f s per reservoir step (%d steps), Gram %.2f TFLOP/s, Cholesky %.2f TFLOP/s\n',tStep,nT,rG/1e12,rC/1e12);
+end
+function s = capTxt(R,g)
+s = ''; for x = g, v = R(keyOf(x)); if isfield(v,'capped') && v.capped, s = [s sprintf(' [size %d over the 24-hour cap: %.0f hours predicted]',x,v.tPred)]; end, end %#ok<AGROW>
 end
 function [G,R,miss] = searchFiles(G,ext,getV)
 R = containers.Map(); miss = zeros(0,1);
@@ -147,7 +181,7 @@ q = inf(1,nl); q1 = inf(1,nl);
 for a = find(ok), q(a) = hoQ(Ys{a},D.X,D.FE,D.m,D.s,D.HO,D.org,20); q1(a) = hoQ(Y1{a},D.X,D.FE,D.m,D.s,D.HO,D.org,20); end
 v = struct('q',q,'q1',q1,'tf',mean(tf),'lam',lam); fprintf('   reservoir %d nodes, rho %g, sigma %.3g, leak %g, seeds %s: ridge %s, Q20 %s (%.0f s per fit)\n',vv,mat2str(seeds),mat2str(lam),mat2str(q,4),mean(tf));
 end
-function nv = extNr(v,dr,hi,memCap), nv = v*2^dr; if nv < 1000 || nv > hi || 2*8*(nv+1000)^2 > memCap, nv = NaN; end, end
+function nv = extNr(v,dr,lo,hi,memCap), nv = v*2^dr; if nv < lo || nv > hi || 2*8*(nv+1000)^2 > memCap, nv = NaN; end, end
 % ============================================================== helpers shared with Code 150 (copied unchanged)
 function v = lamExtend(fn,lam,cap,v0)
 if nargin > 3, v = v0; else, v = fn(lam); end

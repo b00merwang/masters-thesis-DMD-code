@@ -13,10 +13,10 @@ DRY = strcmp(getenv('C157_DRY'),'1'); MODE = getenv('C157_MODE'); dc = diablo_co
 out = fullfile(root,'long_157b'); if DRY, out = fullfile(root,'long_157b_dry'); end; if ~isfolder(out), mkdir(out); end; ed = fullfile(out,'nets'); if ~isfolder(ed), mkdir(ed); end
 L = load(fullfile(root,'long_71','long_71_bases.mat'),'steps'); steps = L.steps;
 TRN = [1 2 10 11 12 13 14 15]; HO = [8 9]; NS = 5; maxTr = Inf; ng = 64; H = 40; capH = 24; ckMin = 30;
-pA0 = [1 2 4 8 16]; pLo = 0.25; mStep = 4; mLo = 4; mHi = ng/2; wLad = [8 16 32 64 96 128];
+pA0 = [1 2 4 8 16]; pLo = 0.25; pHi = Inf; mStep = 4; mLo = 4; mHi = ng/2; wLad = [8 16 32 64 96 128];
 cfg = struct('depth',4,'batch',16,'R',4,'lr',1e-3,'proj',128); cfg.gpu = canUseGPU();
 if DRY
-    maxTr = 600; pA0 = [0.02 0.04 0.08]; pLo = 0.01; mStep = 2; mLo = 2; mHi = 8; wLad = [4 8 16]; cfg.proj = 16; cfg.batch = 8; capH = 1; ckMin = 0.05;
+    maxTr = 600; pA0 = [0.02 0.04 0.08]; pLo = 0.01; pHi = 0.16; mStep = 2; mLo = 2; mHi = 8; wLad = [4 8 16]; cfg.proj = 16; cfg.batch = 8; capH = 1; ckMin = 0.05;
     fprintf('DRY RUN: tiny networks, 600 saves per run, short training\n');
 end
 k = 256; batch = 50; T0 = tic; sc = (k/ng)^2; pf = fullfile(out,'prep_157b.mat');
@@ -36,11 +36,19 @@ case 'train'
     m = str2double(getenv('C157_M')); w = str2double(getenv('C157_W')); p = str2double(getenv('C157_P')); seed = str2double(getenv('C157_SEED'));
     Dv = loadDv(pf,HO,sc); nIt = max(20,round(p*size(Dv.idx,1)/cfg.batch)); f = netFile(ed,m,w,p,seed);
     if ~cfg.gpu && ~DRY, error('no GPU available'); end
-    ck = [f(1:end-4) '_ckpt.mat'];
+    ck = [f(1:end-4) '_ckpt.mat']; capV = @(why,tP) struct('q',Inf,'capped',true,'reason',why,'tPred',tP,'nIt',nIt,'tf',NaN,'Y',[],'M',[]);
     if ~isfile(ck)
-        Pt = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,2,seed,m,'',Inf); tic; Pt = fnoTrain157(Pt,Dv,cfg,20,seed,m,'',Inf); tIt = toc/20; clear Pt
+        % 2 warm-up iterations, then 20 timed iterations from a fresh network, predict the training time
+        try
+            if DRY && m == 2 && w == 16, error('parallel:gpu:array:OOM','Out of memory on device (dry-run test of the GPU-memory cap path).'); end
+            fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,2,seed,m,'',Inf); P0 = fnoInit(m,w,cfg,seed); tic; fnoTrain157(P0,Dv,cfg,20,seed,m,'',Inf); tIt = toc/20; clear P0
+        catch e
+            if ~isOOM(e), rethrow(e); end
+            saveAtomic(f,capV('GPU memory',NaN)); fprintf('modes %d width %d does not fit in the GPU''s memory (%s): over the memory cap, not trained\n',m,w,e.message); return
+        end
         tPred = nIt*tIt/3600; fprintf('modes %d width %d, %g passes = %d iterations, %.3f s per iteration -> %.1f hours (cap %g)\n',m,w,p,nIt,tIt,tPred,capH);
-        if tPred > capH, v = struct('q',Inf,'capped',true,'tPred',tPred,'nIt',nIt,'tf',NaN,'Y',[],'M',[]); saveAtomic(f,v); fprintf('over the %g-hour cap: not trained\n',capH); return; end
+        if DRY && m == 6 && w == 16, tPred = capH+1; fprintf('dry-run test of the time-cap path: predicted time set to %.1f hours\n',tPred); end
+        if tPred > capH, saveAtomic(f,capV('time',tPred)); fprintf('over the %g-hour cap: not trained\n',capH); return; end
     end
     if DRY
         ckT = [f(1:end-4) '_rtest.mat']; if isfile(ckT), delete(ckT); end
@@ -48,12 +56,20 @@ case 'train'
         Pb = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,40,seed,m,ckT,0); fn = fieldnames(rmfield(Pa,{'m','depth'}));
         dd = max(cellfun(@(x) max(abs(Pa.(x)(:)-Pb.(x)(:)))/max(abs(Pa.(x)(:))+eps),fn)); fprintf('checkpoint test: stopped at 20 of 40 iterations and resumed; relative difference to an uninterrupted run %.2e\n',dd);
         assert(dd < 1e-6,'resumed training differs from uninterrupted training'); delete(ckT); clear Pa Pb
+        try, error('parallel:gpu:array:OOM','Out of memory on device.'); catch e, assert(isOOM(e),'GPU out-of-memory errors are not recognized'); end
+        try, error('MATLAB:test:other','Index exceeds the number of array elements.'); catch e, assert(~isOOM(e),'other errors are taken for GPU out-of-memory errors'); end
+        try, error('MATLAB:nomem','Out of memory.'); catch e, assert(~isOOM(e),'host out-of-memory errors are taken for GPU out-of-memory errors'); end
     end
-    tic; M = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,nIt,seed,m,ck,ckMin); tf = toc;
+    try
+        [M,tf] = fnoTrain157(fnoInit(m,w,cfg,seed),Dv,cfg,nIt,seed,m,ck,ckMin);
+    catch e
+        if ~isOOM(e), rethrow(e); end
+        saveAtomic(f,capV('GPU memory',NaN)); if isfile(ck), delete(ck); end; fprintf('modes %d width %d ran out of GPU memory during training (%s): over the memory cap\n',m,w,e.message); return
+    end
     Y = cell(1,15); for i = HO, Y{i} = fnoFore(M,Dv.Vn{i}(:,:,:,Dv.org{i}),20,cfg); end
     q = Inf; if all(cellfun(@(y) all(isfinite(y(:))),Y(HO))), q = fnoQ(Y,Dv,HO,Dv.org,20); end
-    v = struct('q',q,'capped',false,'tPred',NaN,'nIt',nIt,'tf',tf,'Y',{Y},'M',M); saveAtomic(f,v); if isfile(ck), delete(ck); end
-    fprintf('FNO modes %d width %d, %g passes (%d iterations), seed %d: hold-out Q20 %.4f (%.0f s) -> %s\n',m,w,p,nIt,seed,q,tf,f);
+    v = struct('q',q,'capped',false,'reason','','tPred',NaN,'nIt',nIt,'tf',tf,'Y',{Y},'M',M); saveAtomic(f,v); if isfile(ck), delete(ck); end
+    fprintf('FNO modes %d width %d, %g passes (%d iterations), seed %d: hold-out Q20 %.4f (training %.0f s) -> %s\n',m,w,p,nIt,seed,q,tf,f);
 %% ---------------------------------------------------------------- stage 3: the rule
 case 'choose'
     mf = fullfile(out,'missing.txt'); if isfile(mf), delete(mf); end
@@ -62,19 +78,19 @@ case 'choose'
     logs = {sprintf('start: Code 154 chose modes %d, width %d (%d iterations, %.2f passes over the %d training windows)',m154,w154,it154,it154*cfg.batch/nWin,nWin)};
     rd = @(vv) readNet(ed,vv(1),vv(2),vv(3),1);
     % step A: training length at Code 154's architecture
-    [gA,RA,miss] = searchFiles({pA0},{@(v,dr) extPow2Lo(v,dr,pLo)},@(v) rd([m154 w154 v]),@(v) [m154 w154 v 1]);
+    [gA,RA,miss] = searchFiles({pA0},{@(v,dr) extPow2Lim(v,dr,pLo,pHi)},@(v) rd([m154 w154 v]),@(v) [m154 w154 v 1]);
     if ~isempty(miss), writeMissing(mf,miss); return; end
     [qA,vA] = bestCombo(gA,RA); assert(isfinite(qA),'step A: no finite setting'); pA = vA;
     logs{end+1} = sprintf('step A (modes %d, width %d): passes %s -> %g passes, hold-out Q20 %.4f%s%s',m154,w154,mat2str(gA{1}),pA,qA,edgeTxt(pA,gA{1},'passes'),capTxt(RA,gA,1)); fprintf('%s\n',logs{end});
     % step B: modes x width at step A's length
-    mG = unique(min(max(m154+[-mStep 0 mStep],mLo),mHi)); iw = find(wLad == w154); wG = wLad(max(1,iw-1):min(numel(wLad),iw+1));
+    mG = unique(min(max(m154+[-mStep 0 mStep],mLo),mHi)); iw = find(wLad == w154); assert(isscalar(iw),'Code 154''s width %d is not on the ladder %s',w154,mat2str(wLad)); wG = wLad(max(1,iw-1):min(numel(wLad),iw+1));
     extB = {@(v,dr) extStepLim(v,dr,mStep,mLo,mHi), @(v,dr) extLadder(v,dr,wLad)};
     [gB,RB,miss] = searchFiles({mG,wG},extB,@(v) rd([v pA]),@(v) [v pA 1]);
     if ~isempty(miss), writeMissing(mf,miss); return; end
     [qB,vB] = bestCombo(gB,RB); assert(isfinite(qB),'step B: no finite setting');
     logs{end+1} = sprintf('step B (%g passes): modes %s x width %s -> modes %d, width %d, hold-out Q20 %.4f%s%s%s',pA,mat2str(gB{1}),mat2str(gB{2}),vB,qB,edgeTxt(vB(1),gB{1},'modes'),edgeTxt(vB(2),gB{2},'width'),capTxt(RB,gB,2)); fprintf('%s\n',logs{end});
     % step C: training length again at step B's architecture
-    [gC,RC,miss] = searchFiles({pA*[0.5 1 2]},{@(v,dr) extPow2Lo(v,dr,pLo)},@(v) rd([vB v]),@(v) [vB v 1]);
+    [gC,RC,miss] = searchFiles({pA*[0.5 1 2]},{@(v,dr) extPow2Lim(v,dr,pLo,pHi)},@(v) rd([vB v]),@(v) [vB v 1]);
     if ~isempty(miss), writeMissing(mf,miss); return; end
     [qC,pC] = bestCombo(gC,RC); assert(isfinite(qC),'step C: no finite setting');
     logs{end+1} = sprintf('step C (modes %d, width %d): passes %s -> %g passes, hold-out Q20 %.4f%s%s',vB,mat2str(gC{1}),pC,qC,edgeTxt(pC,gC{1},'passes'),capTxt(RC,gC,1)); fprintf('%s\n',logs{end});
@@ -105,8 +121,9 @@ Dv = struct('Vn',{Vn},'V',{S.V},'FE',{S.FE},'vm',S.vm,'vs',S.vs,'HO',HO,'org',{S
 end
 function f = netFile(ed,m,w,p,seed), f = fullfile(ed,sprintf('net_m%d_w%d_p%s_s%d.mat',m,w,strrep(sprintf('%.12g',p),'.','p'),seed)); end
 function v = readNet(ed,m,w,p,seed)
+% score only (the file also holds the network and its hold-out forecasts)
 f = netFile(ed,m,w,p,seed); if ~isfile(f), v = []; return; end
-S = load(f,'v'); v = struct('q',S.v.q,'lam',1,'capped',S.v.capped);
+S = load(f,'q','capped','reason'); v = struct('q',S.q,'lam',1,'capped',S.capped,'reason',S.reason);
 end
 function [G,R,miss] = searchFiles(G,ext,getV,missRow)
 % Code 150's gridSearch over saved results; settings without a result are returned in miss (trained in parallel by
@@ -126,27 +143,33 @@ while true
     if ~added, break; end
 end
 end
-function saveAtomic(f,v), tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'v','-v7.3'); movefile(tmp,f,'f'); end
+function saveAtomic(f,v), q = v.q; capped = v.capped; reason = v.reason; tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'v','q','capped','reason','-v7.3'); movefile(tmp,f,'f'); end
+function tf = isOOM(e)
+% a GPU out-of-memory error, also when wrapped by dlarray or dlfeval
+tf = contains(e.identifier,'OOM') || contains(lower(e.message),'out of memory on device');
+for c = 1:numel(e.cause), tf = tf || isOOM(e.cause{c}); end
+end
 function writeMissing(mf,miss)
 fid = fopen(mf,'w'); fprintf(fid,'%d %d %.12g %d\n',miss'); fclose(fid);
 fprintf('%d networks not yet trained (listed in %s); the Sol wrapper trains them and reruns this stage\n',size(miss,1),mf);
 end
 function s = capTxt(R,G,d)
 s = ''; C = allCombos(G);
-for c = 1:size(C,1), v = R(keyOf(C(c,:))); if v.capped, s = [s sprintf(' [%s over the 24-hour cap]',mat2str(C(c,:)))]; end, end %#ok<AGROW>
+for c = 1:size(C,1), v = R(keyOf(C(c,:))); if v.capped, s = [s sprintf(' [%s over the %s cap]',mat2str(C(c,:)),capName(v.reason))]; end, end %#ok<AGROW>
 end
-function nv = extPow2Lo(v,dr,lo), nv = v*2^dr; if nv < lo*(1-1e-9), nv = NaN; end, end
+function s = capName(why), if strcmp(why,'time'), s = '24-hour'; else, s = 'GPU-memory'; end, end
+function nv = extPow2Lim(v,dr,lo,hi), nv = v*2^dr; if nv < lo*(1-1e-9) || nv > hi*(1+1e-9), nv = NaN; end, end
 function nv = extStepLim(v,dr,st,lo,hi), nv = v+dr*st; if nv < lo || nv > hi, nv = NaN; end, end
 function nv = extLadder(v,dr,lad), i = find(lad == v)+dr; if isempty(i) || i < 1 || i > numel(lad), nv = NaN; else, nv = lad(i); end, end
-function P = fnoTrain157(P,Dv,cfg,nIt,seed,m,ck,ckMin,stopAt)
+function [P,el] = fnoTrain157(P,Dv,cfg,nIt,seed,m,ck,ckMin,stopAt)
 % Code 154's fnoTrain with a checkpoint (parameters, Adam state, iteration and random-number state) every ckMin
 % minutes, resumed if present, so a stopped job continues exactly where it was. stopAt (dry-run test only) saves a
-% checkpoint at that iteration and returns, as if the job had been stopped.
+% checkpoint at that iteration and returns, as if the job had been stopped. el: training seconds, all segments.
 if nargin < 9, stopAt = Inf; end
-rng(1000+seed); avg = []; avgsq = []; N = size(Dv.idx,1); it0 = 1; tck = tic;
+rng(1000+seed); avg = []; avgsq = []; N = size(Dv.idx,1); it0 = 1; tck = tic; tseg = tic; el0 = 0;
 if ~isempty(ck) && isfile(ck)
     S = load(ck); P = structfun(@(x) dlarray(onDev(x,cfg)),S.P,'UniformOutput',false); avg = structfun(@(x) dlarray(onDev(x,cfg)),S.avg,'UniformOutput',false);
-    avgsq = structfun(@(x) dlarray(onDev(x,cfg)),S.avgsq,'UniformOutput',false); it0 = S.it+1; rng(S.rs); fprintf('     resumed at iteration %d\n',it0);
+    avgsq = structfun(@(x) dlarray(onDev(x,cfg)),S.avgsq,'UniformOutput',false); it0 = S.it+1; rng(S.rs); el0 = S.el; fprintf('     resumed at iteration %d (%.0f s of training before)\n',it0,el0);
 end
 for it = it0:nIt
     j = Dv.idx(randi(N,cfg.batch,1),:); X0 = zeros(size(Dv.Vn{j(1,1)},1),size(Dv.Vn{j(1,1)},2),2,cfg.batch,'single'); T = zeros([size(X0) cfg.R],'single');
@@ -154,12 +177,12 @@ for it = it0:nIt
     [loss,g] = dlfeval(@fnoLoss,P,dlarray(onDev(double(X0),cfg)),dlarray(onDev(double(T),cfg)),m,cfg.depth); [P,avg,avgsq] = adamupdate(P,g,avg,avgsq,it,oneCycle(it,nIt,cfg.lr));
     if mod(it,max(1,round(nIt/5))) == 0, fprintf('     seed %d iteration %d/%d loss %.4f\n',seed,it,nIt,double(gather(extractdata(loss)))); end
     if ~isempty(ck) && (toc(tck) > 60*ckMin || it == stopAt) && it < nIt
-        gx = @(s) structfun(@(x) gather(extractdata(x)),s,'UniformOutput',false); Sv = struct('P',gx(P),'avg',gx(avg),'avgsq',gx(avgsq),'it',it,'rs',rng);
-        tmp = [ck(1:end-4) '_tmp.mat']; save(tmp,'-struct','Sv','-v7.3'); movefile(tmp,ck,'f'); tck = tic;
-        if it == stopAt, P = []; return; end
+        gx = @(s) structfun(@(x) gather(extractdata(x)),s,'UniformOutput',false); Sv = struct('P',gx(P),'avg',gx(avg),'avgsq',gx(avgsq),'it',it,'rs',rng,'el',el0+toc(tseg));
+        tmp = [ck(1:end-4) '_tmp.mat']; save(tmp,'-struct','Sv','-v7.3','-nocompression'); movefile(tmp,ck,'f'); tck = tic;
+        if it == stopAt, P = []; el = el0+toc(tseg); return; end
     end
 end
-P = structfun(@(x) gather(extractdata(x)),P,'UniformOutput',false); P.m = m; P.depth = cfg.depth;
+P = structfun(@(x) gather(extractdata(x)),P,'UniformOutput',false); P.m = m; P.depth = cfg.depth; el = el0+toc(tseg);
 end
 
 % ============================================================== helpers shared with Code 154 (copied unchanged)
