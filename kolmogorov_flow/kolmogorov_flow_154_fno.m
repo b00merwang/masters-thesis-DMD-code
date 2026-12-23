@@ -1,6 +1,8 @@
 % Code 154: Fourier neural operator (FNO) forecaster on the velocity field at 64 x 64, tuned on runs 8+9 by Code 150's
 % rule, tested once on sealed run 32 against Code 150's tuned rank-1000 and two-scale models (PROTOCOL_154_fno.md).
 % Dry run (C154_DRY=1): tiny networks, few iterations, short training, stand-in comparators, runs 6-7 stand in.
+% GPU version (amendment 2026-12-23): networks train and forecast on the GPU when one is available, for a fixed
+% 4235 iterations per network (the count the 48-hour budget gives at the PC's dry-run speed, 6.8 s per iteration).
 clear; clc;
 root = fullfile(userpath,'drive_mirror'); addpath(fullfile(userpath,'masters-thesis-DMD','diablo_matlab'));
 DRY = strcmp(getenv('C154_DRY'),'1'); dc = diablo_config('case1'); dop = diablo_operators(dc);
@@ -9,10 +11,10 @@ assert(DRY || ~isfile(fullfile(out,'long_154_results.mat')),'Code 154 has alread
 flagF = fullfile(out,'test_read_154.txt'); assert(DRY || ~isfile(flagF),'Run 32 has already been read by Code 154.');
 L = load(fullfile(root,'long_71','long_71_bases.mat'),'bases','Bs','steps','cfg'); steps = L.steps; holdout = 1000;
 TRN = [1 2 10 11 12 13 14 15]; HO = [8 9]; TE = 32; NSf = 3; NS = 5; maxTr = Inf; nfr = 2000; ng = 64;
-m0 = [8 12 16]; mLo = 4; mHi = 32; w0 = [16 32]; wLo = 8; wHi = 64; budget1 = 48*3600; nGuess = 6;
-cfg = struct('depth',4,'batch',16,'R',4,'lr',1e-3,'proj',128);
+m0 = [8 12 16]; mLo = 4; mHi = 32; w0 = [16 32]; wLo = 8; wHi = 64; budget1 = 48*3600; nGuess = 6; nItFix = 4235;
+cfg = struct('depth',4,'batch',16,'R',4,'lr',1e-3,'proj',128); cfg.gpu = canUseGPU();
 if DRY
-    TE = [6 7]; NSf = 2; NS = 2; maxTr = 600; nfr = 200; m0 = [2 4 6]; mLo = 2; mHi = 8; w0 = [4 8]; wLo = 4; wHi = 16; budget1 = 60; cfg.proj = 16; cfg.batch = 8;
+    TE = [6 7]; NSf = 2; NS = 2; maxTr = 600; nfr = 200; m0 = [2 4 6]; mLo = 2; mHi = 8; w0 = [4 8]; wLo = 4; wHi = 16; budget1 = 60; nItFix = []; cfg.proj = 16; cfg.batch = 8;
     c = struct('type',{"cos","cos"},'scale',{0.25,0.25},'N',{300,300},'lam',{1e-7,1e-7},'q',{NaN,NaN}); c(3).d = 3; c(3).Ns = 200; c(3).ph = 0.25; c(3).lam = 1e-2; c(3).q = NaN;
     fprintf('DRY RUN: tiny networks, few iterations, short training, stand-in comparators, runs 6-7 stand in for run 32\n');
 else
@@ -61,13 +63,15 @@ Vn = cell(1,32); for i = [TRN HO], Vn{i} = (V{i}-vm)./vs; end
 idx = []; for i = TRN, n = size(Vn{i},4); idx = [idx; repmat(i,n-cfg.R,1) (1:n-cfg.R)']; end %#ok<AGROW>
 Dv = struct('Vn',{Vn},'V',{V},'FE',{FE},'vm',vm,'vs',vs,'HO',HO,'org',{org},'idx',idx,'sc',sc);
 fprintf('%d training windows of %d steps (%.0f s)\n',size(idx,1),cfg.R,toc(T0));
-Pc = fnoInit(4,4,cfg,7); xc = dlarray(double(Vn{TRN(1)}(:,:,:,1:2))); y1 = extractdata(fnoStep(Pc,xc,4,cfg.depth)); y2 = extractdata(fnoStepFFT(Pc,xc,4,cfg.depth));
-[~,gc] = dlfeval(@fnoLoss,Pc,xc,dlarray(double(Vn{TRN(1)}(:,:,:,2:3))),4,cfg.depth); gr = all(cellfun(@(f) isreal(extractdata(gc.(f))),fieldnames(gc)));
+Pc = fnoInit(4,4,cfg,7); xc = dlarray(onDev(double(Vn{TRN(1)}(:,:,:,1:2)),cfg)); y1 = gather(extractdata(fnoStep(Pc,xc,4,cfg.depth))); y2 = gather(extractdata(fnoStepFFT(Pc,xc,4,cfg.depth)));
+Ph = structfun(@(x) dlarray(gather(extractdata(x))),Pc,'UniformOutput',false); y3 = extractdata(fnoStep(Ph,dlarray(double(Vn{TRN(1)}(:,:,:,1:2))),4,cfg.depth));
+fprintf('device: GPU %d; GPU vs CPU forward, relative difference %.2e\n',cfg.gpu,max(abs(y1-y3),[],'all')/max(abs(y3),[],'all')); assert(max(abs(y1-y3),[],'all') <= 1e-10*max(abs(y3),[],'all'),'GPU and CPU forward maps differ'); clear Ph y3
+[~,gc] = dlfeval(@fnoLoss,Pc,xc,dlarray(onDev(double(Vn{TRN(1)}(:,:,:,2:3)),cfg)),4,cfg.depth); gr = all(cellfun(@(f) isreal(gather(extractdata(gc.(f)))),fieldnames(gc)));
 fprintf('spectral layer check: real-arithmetic vs fft2 forward, relative difference %.2e; gradients real: %d\n',max(abs(y1-y2),[],'all')/max(abs(y2),[],'all'),gr);
 assert(max(abs(y1-y2),[],'all') <= 1e-10*max(abs(y2),[],'all') && gr,'spectral layer check failed'); clear Pc xc y1 y2 gc
-%% 3. Iteration budget, fixed before any network is scored: one setting's share of the step-1 budget, timed on the largest base setting
+%% 3. Iteration budget, fixed before any network is scored: the fixed count (dry run: one setting's share of the step-1 budget), timed on the largest base setting
 ko = 'iters'; if isKey(Cm,ko), nIt = Cm(ko); else
-    P = fnoInit(max(m0),max(w0),cfg,1); tic; P = fnoTrain(P,Dv,cfg,20,1,max(m0)); tIt = toc/20; nIt = max(20,floor(budget1/nGuess/tIt)); Cm(ko) = nIt; Cs = Cm; save(sf,'Cs','-v7.3'); clear P
+    P = fnoInit(max(m0),max(w0),cfg,1); tic; P = fnoTrain(P,Dv,cfg,20,1,max(m0)); tIt = toc/20; if isempty(nItFix), nIt = max(20,floor(budget1/nGuess/tIt)); else, nIt = nItFix; end; Cm(ko) = nIt; Cs = Cm; save(sf,'Cs','-v7.3'); clear P
     fprintf('timing: %.2f s per iteration at modes %d, width %d -> %d iterations per network (%.1f epochs)\n',tIt,max(m0),max(w0),nIt,nIt*cfg.batch/size(idx,1));
 end
 %% 4. Step 1 (seed 1): Fourier modes x width
@@ -167,12 +171,13 @@ G = zeros(k,k,2,n); G(keep,keep,:,:) = F(kk,kk,:,:); Q = reshape(real(ifft2(G))*
 end
 function C = fnoProj(Fv,k,bas), C = projectQ(upsample(Fv,k),bas); end
 function P = fnoInit(m,w,cfg,seed)
-rng(seed); P = struct(); P.Wl = dlarray(randn(w,2)/sqrt(2)); P.bl = dlarray(zeros(w,1));
+rng(seed); P = struct(); P.Wl = randn(w,2)/sqrt(2); P.bl = zeros(w,1);
 for l = 1:cfg.depth
-    P.(sprintf('Sr%d',l)) = dlarray(randn(m,m,w,w,4)/(w*w)); P.(sprintf('Si%d',l)) = dlarray(randn(m,m,w,w,4)/(w*w));
-    P.(sprintf('Wp%d',l)) = dlarray(randn(w,w)/sqrt(w)); P.(sprintf('bp%d',l)) = dlarray(zeros(w,1));
+    P.(sprintf('Sr%d',l)) = randn(m,m,w,w,4)/(w*w); P.(sprintf('Si%d',l)) = randn(m,m,w,w,4)/(w*w);
+    P.(sprintf('Wp%d',l)) = randn(w,w)/sqrt(w); P.(sprintf('bp%d',l)) = zeros(w,1);
 end
-P.W1 = dlarray(randn(cfg.proj,w)/sqrt(w)); P.b1 = dlarray(zeros(cfg.proj,1)); P.W2 = dlarray(randn(2,cfg.proj)/sqrt(cfg.proj)*0.1); P.b2 = dlarray(zeros(2,1));
+P.W1 = randn(cfg.proj,w)/sqrt(w); P.b1 = zeros(cfg.proj,1); P.W2 = randn(2,cfg.proj)/sqrt(cfg.proj)*0.1; P.b2 = zeros(2,1);
+P = structfun(@(x) dlarray(onDev(x,cfg)),P,'UniformOutput',false);
 end
 function Y = fnoStep(P,Xin,m,depth)
 [n1,n2,~,B] = size(Xin); x = pw(P.Wl,P.bl,Xin); w = size(x,3); m2 = 2*m; [A1r,A1i,B1r,B1i] = dftMats(n1,m); [A2r,A2i,B2r,B2i] = dftMats(n2,m);
@@ -208,6 +213,7 @@ Y = Xin+pw(P.W2,P.b2,gelu(pw(P.W1,P.b1,x)));
 end
 function y = pw(W,b,x), [n1,n2,ci,B] = size(x); y = reshape(permute(reshape(W*reshape(permute(x,[3 1 2 4]),ci,[])+b,[],n1,n2,B),[2 3 1 4]),n1,n2,[],B); end
 function y = gelu(x), y = 0.5*x.*(1+erf(x/sqrt(2))); end
+function a = onDev(a,cfg), if cfg.gpu, a = gpuArray(a); end, end
 function [loss,g] = fnoLoss(P,X0,T,m,depth)
 x = X0; loss = 0; R = size(T,5);
 for r = 1:R, x = fnoStep(P,x,m,depth); Tr = T(:,:,:,:,r); loss = loss+mean(sqrt(sum((x-Tr).^2,[1 2 3]))./(sqrt(sum(Tr.^2,[1 2 3]))+1e-6),'all'); end
@@ -218,16 +224,16 @@ rng(1000+seed); avg = []; avgsq = []; N = size(Dv.idx,1);
 for it = 1:nIt
     j = Dv.idx(randi(N,cfg.batch,1),:); X0 = zeros(size(Dv.Vn{j(1,1)},1),size(Dv.Vn{j(1,1)},2),2,cfg.batch,'single'); T = zeros([size(X0) cfg.R],'single');
     for b = 1:cfg.batch, X0(:,:,:,b) = Dv.Vn{j(b,1)}(:,:,:,j(b,2)); for r = 1:cfg.R, T(:,:,:,b,r) = Dv.Vn{j(b,1)}(:,:,:,j(b,2)+r); end, end
-    [loss,g] = dlfeval(@fnoLoss,P,dlarray(double(X0)),dlarray(double(T)),m,cfg.depth); [P,avg,avgsq] = adamupdate(P,g,avg,avgsq,it,oneCycle(it,nIt,cfg.lr));
-    if mod(it,max(1,round(nIt/5))) == 0, fprintf('     seed %d iteration %d/%d loss %.4f\n',seed,it,nIt,double(extractdata(loss))); end
+    [loss,g] = dlfeval(@fnoLoss,P,dlarray(onDev(double(X0),cfg)),dlarray(onDev(double(T),cfg)),m,cfg.depth); [P,avg,avgsq] = adamupdate(P,g,avg,avgsq,it,oneCycle(it,nIt,cfg.lr));
+    if mod(it,max(1,round(nIt/5))) == 0, fprintf('     seed %d iteration %d/%d loss %.4f\n',seed,it,nIt,double(gather(extractdata(loss)))); end
 end
-P = structfun(@(x) extractdata(x),P,'UniformOutput',false); P.m = m; P.depth = cfg.depth;
+P = structfun(@(x) gather(extractdata(x)),P,'UniformOutput',false); P.m = m; P.depth = cfg.depth;
 end
-function Y = fnoFore(M,X0,H,cfg) %#ok<INUSD>
-P = rmfield(M,{'m','depth'}); B = size(X0,4); Y = zeros(size(X0,1),size(X0,2),2,B,H,'single'); x = double(X0); ch = 64;
+function Y = fnoFore(M,X0,H,cfg)
+P = structfun(@(x) onDev(x,cfg),rmfield(M,{'m','depth'}),'UniformOutput',false); B = size(X0,4); Y = zeros(size(X0,1),size(X0,2),2,B,H,'single'); x = double(X0); ch = 64;
 for f = 1:ch:B
-    c = f:min(f+ch-1,B); xx = x(:,:,:,c);
-    for h = 1:H, xx = fnoStep(P,xx,M.m,M.depth); Y(:,:,:,c,h) = single(xx); end
+    c = f:min(f+ch-1,B); xx = onDev(x(:,:,:,c),cfg);
+    for h = 1:H, xx = fnoStep(P,xx,M.m,M.depth); Y(:,:,:,c,h) = gather(single(xx)); end
 end
 end
 function q = fnoQ(Y,Dv,HO,org,hh)
