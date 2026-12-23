@@ -11,11 +11,9 @@ if [ "$1" = dry ]; then
 fi
 echo "$1  $C/kolmogorov_flow_157a_edmd.m" | sha256sum -c -
 P=$(sbatch --parsable -J kf157a_project -c 16 --mem=64G -t 0-08:00:00 --export=ALL,C157_MODE=project $S)
-DEP=afterok:$P; J=""
+J=""
 for R in 1000 2000; do for N in 30000 60000 120000; do for SC in 0.0625 0.125 0.25; do
-  case $N in 30000) M=48G; CPU=16;; 60000) M=128G; CPU=32;; 120000) M=320G; CPU=64;; esac
-  j=$(sbatch --parsable -J kf157a_eval_${R}_${N}_${SC} -c $CPU --mem=$M -t 1-00:00:00 --dependency=$DEP --export=ALL,C157_MODE=eval,C157_RANK=$R,C157_N=$N,C157_SCALE=$SC $S)
-  J="$J:$j"
+  j=$(SBATCH_DEPENDENCY=afterok:$P bash $C/sol_157/eval157a.sh $R $N $SC); J="$J:$j"
 done; done; done
-Z=$(sbatch --parsable -J kf157a_choose -c 64 --mem=400G -t 2-00:00:00 --dependency=afterok$J --export=ALL,C157_MODE=choose $S)
+Z=$(sbatch --parsable --dependency=afterok$J --export=ALL,C157_MODE=choose $C/sol_157/choose157a.sbatch)
 echo "QUEUED project $P, 18 settings$J, choose $Z"

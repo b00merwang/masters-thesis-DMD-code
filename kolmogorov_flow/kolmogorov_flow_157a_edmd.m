@@ -57,10 +57,15 @@ case 'eval'
     fprintf('rank %d N %d scale %g: ridge %s, Q20 %s (%.0f s) -> %s\n',r,N,sc,mat2str(v.lam),mat2str(v.q,5),toc(T0),f);
 %% ---------------------------------------------------------------- stage 3: the rule, refits, two-scale, models saved
 case 'choose'
-    C = load(cf); logs = {};
-    ev = @(vv) evalOrFit(ed,vv,ty,NS,lamR,lamRc,C,TRN,HO,H);
+    C = load(cf); logs = {}; mf = fullfile(out,'missing.txt'); if isfile(mf), delete(mf); end
     ext = {@(v,dr) extRank(v,dr,rkAll), @(v,dr) extPow2Mem(v,dr,v,memCap,max(rkAll)), @(v,dr) extPow2(v,dr,sc0,maxExtS)};
-    [gE,RE] = gridSearch({rk0,N0,sc0},ext,ev); [qE,vE,lE] = bestCombo(gE,RE); sE = RE(keyOf(vE)); assert(isfinite(qE),'EDMD: no finite setting');
+    if DRY, inl = @(vv) evalOrFit(ed,vv,ty,NS,lamR,lamRc,C,TRN,HO,H); else, inl = []; end
+    [gE,RE,miss] = gridSearchFiles({rk0,N0,sc0},ext,ed,inl);
+    if ~isempty(miss)
+        fid = fopen(mf,'w'); fprintf(fid,'%d %d %.12g\n',miss'); fclose(fid);
+        fprintf('grid extension needs %d settings not yet evaluated (listed in %s); the Sol wrapper submits them and reruns this stage\n',size(miss,1),mf); return
+    end
+    [qE,vE,lE] = bestCombo(gE,RE); sE = RE(keyOf(vE)); assert(isfinite(qE),'EDMD: no finite setting');
     ch = struct('type',ty,'r',vE(1),'N',vE(2),'scale',vE(3),'lam',lE,'q',qE,'g',{gE},'Rk',{keys(RE)},'Rv',{values(RE)});
     logs{end+1} = sprintf('EDMD: rank %s, N %s, scale %s -> rank %d, N %d, scale %g, ridge %g, hold-out Q20 %.4f%s%s%s%s',mat2str(gE{1}),mat2str(gE{2}),mat2str(gE{3}), ...
         vE,lE,qE,edgeTxt(vE(1),gE{1},'rank'),edgeTxt(vE(2),gE{2},'N'),edgeTxt(vE(3),gE{3},'scale'),edgeTxt(lE,sE.lam,'ridge')); fprintf('%s (%.0f s)\n',logs{end},toc(T0));
@@ -77,10 +82,12 @@ case 'choose'
     for q = 1:NS
         rf = rfMakeT(ty,ch.scale,ch.N,ch.r,D.pre,q); tic; K = rfFitR(D.U(TRN),rf,ch.r,ch.lam); tfit(q) = toc;
         Mr{q} = struct('K',K{1},'rf',rf); for i = HO, Yh{i} = Yh{i}+rfFore(K{1},rf,D.U{i}(:,D.org{i}),20,D.st)/NS; end; clear K
+        fprintf('   refit seed %d (%.0f s)\n',q,tfit(q));
     end
     qr0 = hoQ(Yh,D.X,D.FE,D.m,D.s,HO,D.org,20); fprintf('EDMD refitted: hold-out Q20 %.5f (%.0f s)\n',qr0,toc(T0)); assert(abs(qr0-ch.q) <= 1e-9*ch.q,'EDMD refit does not reproduce its hold-out score');
     % two-scale: the chosen model's forecast with modes 201-1000 (Code 153's small part) replaced by the small-scale model
-    iB = find(rkAll == 200); i1 = find(rkAll == 1000); iC = find(rkAll == ch.r); bt = C.bases{end};
+    assert(ch.r >= 1000,'the rule chose rank %d: the two-scale model (modes 201-1000) is not defined for it; stop and ask Brandon',ch.r);
+    iB = find(rkAll == 200); i1 = find(rkAll == 1000); iC = find(rkAll == ch.r);
     big = posIn(C.sel{iB},C.sel{iC}); s1000 = setdiff(C.sel{i1},C.sel{iB},'stable'); small = posIn(s1000,C.sel{iC}); assert(numel(big) == 200 && numel(small) == 800);
     Xb = cellfun(@(x) subRows(x,C.sel{iB}),C.X,'UniformOutput',false); [mL,sL,pL] = stats(Xb(TRN));
     Ub = cell(1,15); Sg = cell(1,15); for i = [TRN HO], Ub{i} = (Xb{i}-mL)./sL; Sg{i} = D.U{i}(small,:); end
@@ -95,7 +102,8 @@ case 'choose'
         mat2str(gS{1}),mat2str(gS{2}),mat2str(gS{3}),vS,lbS,qS,edgeTxt(vS(1),gS{1},'d'),edgeTxt(vS(2),gS{2},'N_s'),edgeTxt(vS(3),gS{3},'scale'),edgeTxt(lbS,sS.lam,'ridge')); fprintf('%s (%.0f s)\n',logs{end},toc(T0));
     phi = rfMakeT("cos",chS.ph,chS.Ns,200,pL,1); tic; [Ksm,Sig] = smallFit(Sg,Ub,TRN,chS.d,chS.lam,phi); tfS = toc;
     st = D.st; m1 = D.m; s1 = D.s; pre = D.pre; r = ch.r; selC = C.sel{iC}; selB = C.sel{iB}; basC = C.bases{iC};
-    save(fullfile(out,'models_157a.mat'),'ch','chS','Mr','Ksm','Sig','phi','st','m1','s1','pre','r','selC','selB','basC','big','small','mL','sL','pL','tfit','tfS','logs','-v7.3');
+    Ks = cellfun(@(x) x.K,Mr,'UniformOutput',false); seeds = 1:NS; % random features are regenerated from (type, scale, N, rank, pre, seed) by rfMakeT
+    save(fullfile(out,'models_157a.mat'),'ch','chS','Ks','seeds','Ksm','Sig','phi','st','m1','s1','pre','r','selC','selB','basC','big','small','mL','sL','pL','tfit','tfS','logs','-v7.3');
     save(fullfile(out,'choices_157a.mat'),'ch','chS','logs','tfit','tfS','-v7'); fprintf('Code 157a choices fixed and models saved (%.0f s)\n',toc(T0));
 otherwise
     error('set C157_MODE to project, eval or choose');
@@ -112,6 +120,29 @@ function v = evalOrFit(ed,vv,ty,NS,lamR,lamRc,C,TRN,HO,H)
 f = evalFile(ed,vv(1),vv(2),vv(3)); if isfile(f), S = load(f,'v'); v = S.v; return; end
 fprintf('   evaluating rank %d N %d scale %g here (grid extension)\n',vv); D = dataFor(C,vv(1),TRN,HO,H);
 v = lamExtend(@(l) rfEval(ty,vv(3),vv(2),1:NS,l,D),lamR,lamRc); save(f,'v','-v7');
+end
+function [G,R,miss] = gridSearchFiles(G,ext,ed,inl)
+% Code 150's gridSearch, reading each setting's result from its eval file. A setting without a file is returned in
+% miss (the Sol wrapper evaluates all of them in parallel and reruns), or evaluated here when inl is given (dry run).
+R = containers.Map(); miss = zeros(0,3);
+while true
+    C = allCombos(G);
+    for c = 1:size(C,1)
+        kk = keyOf(C(c,:)); if isKey(R,kk), continue; end
+        f = evalFile(ed,C(c,1),C(c,2),C(c,3));
+        if isfile(f), S = load(f,'v'); R(kk) = S.v; elseif ~isempty(inl), R(kk) = inl(C(c,:)); else, miss(end+1,:) = C(c,:); end %#ok<AGROW>
+    end
+    if ~isempty(miss), return; end
+    [~,bv] = bestCombo(G,R); added = false;
+    for dm = 1:numel(G)
+        if isempty(ext{dm}), continue; end
+        v = G{dm};
+        if bv(dm) == v(1), nv = ext{dm}(v(1),-1); if ~isnan(nv), G{dm} = [nv v]; added = true; end
+        elseif bv(dm) == v(end), nv = ext{dm}(v(end),1); if ~isnan(nv), G{dm} = [v nv]; added = true; end
+        end
+    end
+    if ~added, break; end
+end
 end
 function rows = rowsIn(b,bt)
 rows = [];
