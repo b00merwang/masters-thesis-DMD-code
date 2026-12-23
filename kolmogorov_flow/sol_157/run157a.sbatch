@@ -11,4 +11,5 @@
 U=/scratch/bhwang10/k154
 module load matlab/2026b
 cd $U/masters-thesis-DMD/kolmogorov_flow
-matlab -batch "userpath('$U'); maxNumCompThreads(str2double(getenv('SLURM_CPUS_PER_TASK'))); disp(version); kolmogorov_flow_157a_edmd"
+source sol_157/matlab_retry.sh
+run_matlab "userpath('$U'); maxNumCompThreads(str2double(getenv('SLURM_CPUS_PER_TASK'))); disp(version); kolmogorov_flow_157a_edmd"

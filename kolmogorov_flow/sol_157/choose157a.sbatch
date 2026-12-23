@@ -3,7 +3,7 @@
 #SBATCH -p public
 #SBATCH -q public
 #SBATCH -c 64
-#SBATCH --mem=400G
+#SBATCH --mem=460G
 #SBATCH -t 2-00:00:00
 #SBATCH -o /scratch/bhwang10/k154/log_157a_%x_%j.out
 # Code 157a stage 3 (the rule). If a grid extension needs settings that have no eval file yet, MATLAB lists them in
@@ -12,7 +12,8 @@
 U=/scratch/bhwang10/k154; C=$U/masters-thesis-DMD/kolmogorov_flow; OUT=$U/drive_mirror/long_157a; MF=$OUT/missing.txt
 module load matlab/2026b
 cd $C
-matlab -batch "userpath('$U'); maxNumCompThreads(str2double(getenv('SLURM_CPUS_PER_TASK'))); disp(version); kolmogorov_flow_157a_edmd" || exit 1
+source $C/sol_157/matlab_retry.sh
+run_matlab "userpath('$U'); maxNumCompThreads(str2double(getenv('SLURM_CPUS_PER_TASK'))); disp(version); kolmogorov_flow_157a_edmd" || exit 1
 if [ -f $MF ]; then
   J=""
   while read R N SC; do
