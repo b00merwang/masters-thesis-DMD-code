@@ -1,10 +1,10 @@
 #!/bin/bash
 #SBATCH -J kf154_wait
-#SBATCH -p htc
+#SBATCH -p public
 #SBATCH -q public
 #SBATCH -c 1
 #SBATCH --mem=2G
-#SBATCH -t 0-04:00:00
+#SBATCH -t 0-12:00:00
 #SBATCH -o /scratch/bhwang10/k154/wait_%j.out
 # Usage: sbatch wait154.sbatch "<expected file counts and bytes from the PC>" <SHA-256 of kolmogorov_flow_154_fno.m>
 # Waits for both uploads from the PC, checks them and the Code 154 file, then submits the GPU dry run and, only if
