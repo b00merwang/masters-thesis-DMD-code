@@ -9,4 +9,4 @@
 module load matlab/2026b
 cd /scratch/bhwang10/k154/masters-thesis-DMD/kolmogorov_flow/sol_157
 source matlab_retry.sh
-run_matlab "maxNumCompThreads(str2double(getenv('SLURM_CPUS_PER_TASK'))); bench157"
+run_matlab "disp(version); maxNumCompThreads(str2double(getenv('SLURM_CPUS_PER_TASK'))); bench157"

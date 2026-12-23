@@ -9,4 +9,4 @@
 module load matlab/2026b
 cd /scratch/bhwang10/k154/masters-thesis-DMD/kolmogorov_flow/sol_157
 source matlab_retry.sh
-run_matlab "xcheck157"
+run_matlab "disp(version); xcheck157"

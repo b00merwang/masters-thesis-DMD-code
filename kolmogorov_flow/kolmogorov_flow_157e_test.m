@@ -181,7 +181,7 @@ case 'score'
     [spec,kb] = spectra(S,F,Fd,org,TE,A.selC,s1000,bt,k); fprintf('spectra done (%.0f s)\n',toc(T0));
     frD = double(readNpy(fullfile(td(1,TE(1)),'free_run_fields.npy'))); assert(size(frD,4) == nfr,'the diffusion free run has %d saves, not %d',size(frD,4),nfr);
     frs = freeStats(FR,frD,bt,A.selC,s1000,s200,Xtr,TRN,k,nff); clear Xtr
-    fig = figureFields(S,F,Fd,org,TE,A.selC,s1000,bt,k,H,td,DRY); fprintf('figure fields done (%.0f s)\n',toc(T0));
+    fig = figureFields(S,F,Fd,org,TE,A.selC,s1000,bt,k,td,DRY); fprintf('figure fields done (%.0f s)\n',toc(T0));
     cost = struct('forecast',L.tp,'diffusion_test_seconds',dsec);
     save(fullfile(out,'results_157.mat'),'Q','tab','D','E','EB','NB','fe','qe','qL','qS','qc','lead','mn','runOf','org','cost','dJ','-v7.3');
     save(fullfile(out,'figdata_157.mat'),'fig','FR','frs','spec','kb','qe','qL','qS','qc','mn','org','TE','-v7.3'); fprintf('Code 157e finished (%.0f s).\n',toc(T0));
@@ -282,7 +282,7 @@ num = 0; den = 0;
 for q = 1:numel(Ss), Z = Ss{q}-mean(Ss{q},2); num = num+sum(Z(:,1+lag:end).*Z(:,1:end-lag),2); den = den+sum(Z(:,1:end-lag).^2,2); end
 c = mean(num./den);
 end
-function fig = figureFields(S,F,Fd,org,TE,selC,s1000,bt,k,H,td,DRY)
+function fig = figureFields(S,F,Fd,org,TE,selC,s1000,bt,k,td,DRY)
 % vorticity (256 x 256, single) of the truth and of every forecast at the 6 figure origins of each test run, leads 0-40
 % (lead 0: the true field at the origin, for every model); the diffusion model's 16 members (seed 1) stay in
 % forecast157.py's files, listed here
