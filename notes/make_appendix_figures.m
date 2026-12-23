@@ -3,7 +3,7 @@
 % Page 3: Kolmogorov forecasts in phase space from two run-3 origins.
 R = fullfile(userpath,'masters-thesis-DMD'); D = fullfile(userpath,'drive_mirror');
 pdf = fullfile(R,'notes','figures','appendix_phase_portraits.pdf'); if isfile(pdf), delete(pdf); end
-S = load(fullfile(R,'kinematic_irrational_long','kinematic_irrational_long_02_dmd_results.mat'),'B','t','A_sequence','t_A','eigenvalues');
+S = load(fullfile(R,'synthetic_flows','kinematic_irrational_long','kinematic_irrational_long_02_dmd_results.mat'),'B','t','A_sequence','t_A','eigenvalues');
 
 %% Page 1: irrational states and operators
 f = figure('Color','w','Position',[100 100 1000 460]); try, f.Theme='light'; catch, end

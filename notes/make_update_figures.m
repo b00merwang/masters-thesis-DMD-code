@@ -6,7 +6,7 @@ here = fileparts(mfilename('fullpath')); root = fileparts(here);
 out = fullfile(here,'figures'); if ~isfolder(out), mkdir(out); end
 
 % ------------------------------------------------------------- figure 1
-T = readtable(fullfile(root,'kinematic_irrational_long','confirm_18','origin_table.csv'),'TextType','string');
+T = readtable(fullfile(root,'synthetic_flows','kinematic_irrational_long','confirm_18','origin_table.csv'),'TextType','string');
 methods = ["State NN One-step: ensemble","Field persistence", ...
     "Operator-history NN Recursive-5: ensemble (Code 10)","Frozen sliding-window DMD"];
 labels = ["NN with state input (ensemble)","Persistence","NN on operator history","Frozen DMD"];
@@ -26,8 +26,8 @@ exportgraphics(f,fullfile(out,'irrational_confirmation.png'),'Resolution',200);
 close(f);
 
 % ------------------------------------------------------------- figure 2
-K58 = readtable(fullfile(root,'kolmogorov_flow','innovation_58','summary_table.csv'),'TextType','string');
-K60 = readtable(fullfile(root,'kolmogorov_flow','rollout_quadratic_60','summary_table.csv'),'TextType','string');
+K58 = readtable(fullfile(root,'kolmogorov_flow','results','innovation_58','summary_table.csv'),'TextType','string');
+K60 = readtable(fullfile(root,'kolmogorov_flow','results','rollout_quadratic_60','summary_table.csv'),'TextType','string');
 pick = @(T,pattern) T.standard_Q_operator_driven(find(contains(T.method,pattern),1));
 names = categorical(["Frozen DMD","Linear state model","Quadratic state model", ...
     "Quadratic, multi-step","Exact future operators"]);

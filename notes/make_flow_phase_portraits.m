@@ -37,7 +37,7 @@ twoPanel(t,[B(1,:); gradient(B(1,:),dt)],{'POD coefficient b_1','db_1/dt'},t(1:n
     {[At '_{11}'],[At '_{21}']},'Periodic kinematic flow (rank 2): the orbit closes and the operators repeat',pdf,'periodic');
 
 %% 4. Irrational-frequency flow (saved Code 2 results)
-S = load(fullfile(R,'kinematic_irrational_long','kinematic_irrational_long_02_dmd_results.mat'),'B','t','A_sequence','t_A');
+S = load(fullfile(R,'synthetic_flows','kinematic_irrational_long','kinematic_irrational_long_02_dmd_results.mat'),'B','t','A_sequence','t_A');
 twoPanel(S.t,S.B,{'POD coefficient b_1','POD coefficient b_2'},S.t_A,S.A_sequence([1 2],:), ...
     {[At '_{11}'],[At '_{21}']},'Irrational-frequency flow (rank 2): the orbit never closes and the operators never repeat',pdf,'irrational');
 

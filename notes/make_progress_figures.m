@@ -6,7 +6,7 @@ pdf = fullfile(R,'notes','figures','thesis_progress.pdf'); if isfile(pdf), delet
 newfig = @() figure('Color','w','Position',[100 100 900 560]);
 
 %% 1. Overview: three forecasters on both flows (error / persistence)
-T19 = readtable(fullfile(R,'kinematic_irrational_long','snapshot_19','test_table.csv'));
+T19 = readtable(fullfile(R,'synthetic_flows','kinematic_irrational_long','snapshot_19','test_table.csv'));
 g = @(name) T19.relative_field_error(strcmp(T19.method,name));
 irr = [g('Operator-history NN Recursive-5: ensemble (Code 10)'), g('State NN One-step: ensemble'), ...
     g('Snapshot NN + refit (Code 19)')]/g('Field persistence');
@@ -27,7 +27,7 @@ title('Only the snapshot NN beats persistence on both flows');
 exportgraphics(f,pdf,'ContentType','vector','BackgroundColor','white','Append',true); close(f);
 
 %% 2. Irrational confirmation per origin
-O = readtable(fullfile(R,'kinematic_irrational_long','confirm_18','origin_table.csv'));
+O = readtable(fullfile(R,'synthetic_flows','kinematic_irrational_long','confirm_18','origin_table.csv'));
 names = {'Field persistence','Operator-history NN Recursive-5: ensemble (Code 10)','State NN One-step: ensemble'};
 labels = {'Persistence',['History NN (' char(195) ' history in)'],['State-input NN (' char(195) ' + states in)']};
 f = newfig(); try, f.Theme = 'light'; catch, end
@@ -85,7 +85,7 @@ legend({['NN snapshot model + ' char(195) ' refit'],['Linear snapshot model + ' 
 title('Kolmogorov untouched test (run 4): NN beats persistence at 200 of 234 origins');
 exportgraphics(f,pdf,'ContentType','vector','BackgroundColor','white','Append',true); close(f);
 %% 7. Irrational fresh test per origin (Code 19)
-O19 = readtable(fullfile(R,'kinematic_irrational_long','snapshot_19','origin_table.csv'));
+O19 = readtable(fullfile(R,'synthetic_flows','kinematic_irrational_long','snapshot_19','origin_table.csv'));
 f = newfig(); try, f.Theme = 'light'; catch, end
 semilogy(O19.origin_time,O19.persistence,'-^',O19.origin_time,O19.state_input_nn_ensemble,'-o', ...
     O19.origin_time,O19.snapshot_nn,'-s',O19.origin_time,O19.delay5_refit_reference,'--d','LineWidth',1.5);
