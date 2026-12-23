@@ -104,7 +104,8 @@ case 'choose'
     q5 = fnoQ(Ym,Dv,HO,Dv.org,20);
     ch = struct('modes',vB(1),'width',vB(2),'passes',pC,'iters',S1.v.nIt,'q1',qC,'q',q5,'tf',tfs,'files',{files},'gA',{gA},'gB',{gB},'gC',{gC});
     logs{end+1} = sprintf('final (%d seeds): modes %d, width %d, %g passes: hold-out Q20 %.4f (seed 1: %.4f); training %.1f hours per network',NS,vB,pC,q5,qC,mean(tfs)/3600); fprintf('%s\n',logs{end});
-    save(fullfile(out,'choices_157b.mat'),'ch','logs','-v7'); fprintf('Code 157b choices fixed (%.0f s)\n',toc(T0));
+    save(fullfile(out,'choices_157b.mat'),'ch','logs','-v7'); fid = fopen(fullfile(out,'final_networks.txt'),'w'); fprintf(fid,'%s\n',files{:}); fclose(fid);
+    fprintf('Code 157b choices fixed (%.0f s)\n',toc(T0));
 otherwise
     error('set C157_MODE to prep, train or choose');
 end

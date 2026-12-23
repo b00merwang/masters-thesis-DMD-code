@@ -2,7 +2,7 @@
 is frozen. Same sampler, members, origins and full-field error as Code 156's forecast.py; one job per (network, run),
 and the ensemble over the 5 networks is formed afterwards (kolmogorov_flow_157e_test.m). Saves the 16-member mean at
 every origin and lead, per-origin scores, and, for the figures, all members at the 6 figure origins (seed 1 only) and
-one free run (seed 1 on run 35 only).
+one free run with all its fields (seed 1 on run 35 only).
 Usage: python forecast157.py --model runs157/X/model.pt --data kf128_test3536.h5 --run 35 --steps 50 --seed 1 --out test157/X_run35"""
 import argparse, json, os, time
 import numpy as np
@@ -10,7 +10,7 @@ import torch
 from data import load_runs, load_stats
 from model import EDM, UNet
 
-H, M, SC, NFR, NFR_FIELDS = 40, 16, 4.0, 2000, 200
+H, M, SC, NFR, NFR_FIELDS = 40, 16, 4.0, 2000, 2000
 
 
 def origins(n):
