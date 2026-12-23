@@ -18,7 +18,7 @@ lamR = lits(-12:-3); lamRc = [1e-15 10];
 dS0 = 1:5; dCap = 8; NsS0 = [1000 2000 4000]; NsLo = 250; NsCap = 8000; phS0 = [0.125 0.25 0.5]; maxExt = 2; lamS = lits(-6:2); lamSc = [1e-9 1e5];
 
 if DRY
-    HO = [6 7]; NS = 2; maxTr = 600; nfr = 200; N0 = [300 600 1200]; NsS0 = [100 200 400]; NsLo = 25; NsCap = 800;
+    HO = [6 7]; NS = 2; maxTr = 600; nfr = 200; N0 = [300 600 1200]; NsS0 = [100 200 400]; NsLo = 25; NsCap = 800; memCap = 2*8*(9600+max(rkAll))^2;
     fprintf('DRY RUN: tiny settings, 600 saves per run, runs 6-7 stand in for runs 8+9\n');
 end
 k = 256; nq = k/2+1; fw = 2*ones(nq,1); fw([1 end]) = 1; batch = 50; T0 = tic; cf = fullfile(out,'coords_157a.mat');
