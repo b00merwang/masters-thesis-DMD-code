@@ -1,7 +1,7 @@
 % Timing benchmark for the Code 157 job limits (no thesis data): dense Gram accumulation and Cholesky at EDMD sizes,
 % and sparse reservoir updates at Code 155's density (0.01) for 40k, 80k and 160k nodes.
 fprintf('threads %d\n',maxNumCompThreads);
-n = 40000; G = zeros(n); P = randn(n,2001); tic; G = G+P(:,1:end-1)*P(:,1:end-1)'; t = toc; fprintf('Gram update n %d, 2000 samples: %.1f s (%.2f TFLOP/s)\n',n,t,2*n^2*2000/t/1e12);
+n = 30000; G = zeros(n); P = randn(n,2001); tic; G = G+P(:,1:end-1)*P(:,1:end-1)'; t = toc; fprintf('Gram update n %d, 2000 samples: %.1f s (%.2f TFLOP/s)\n',n,t,2*n^2*2000/t/1e12);
 G = G+n*eye(n); tic; [Rc,p] = chol(G); t = toc; fprintf('Cholesky n %d: %.1f s (%.2f TFLOP/s), p %d\n',n,t,n^3/3/t/1e12,p); clear G Rc P
 for Nr = [40000 80000 160000]
     rng(1); W = sprandn(Nr,Nr,0.01); r = randn(Nr,1); tic; for t = 1:20, r = tanh(W*r/100); end; t1 = toc/20;
