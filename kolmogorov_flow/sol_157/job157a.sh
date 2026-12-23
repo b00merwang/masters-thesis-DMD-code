@@ -13,7 +13,7 @@ if [ $CHECK = 1 ]; then [ -n "$j" ] && exit 0; over_limit $OUT/attempts.txt $NAM
 [ -n "$j" ] && { echo $j; exit 0; }
 over_limit $OUT/attempts.txt $NAME && { echo "STOP: $NAME was submitted 3 times without a result" >&2; exit 1; }
 G=$(( (24*(N+R)*(N+R) + 80*R*(N+R))/1073741824 + 16 ))
-if   [ "$C157_DRY" = 1 ]; then CPU=4;  T=0-00:30:00
+if   [ "$C157_DRY" = 1 ]; then CPU=4;  T=0-02:00:00
 elif [ $N -le 30000 ];    then CPU=16; T=0-12:00:00
 elif [ $N -le 60000 ];    then CPU=32; T=1-00:00:00
 else                           CPU=64; T=2-00:00:00; fi
