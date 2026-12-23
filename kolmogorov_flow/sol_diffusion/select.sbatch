@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:a100:1
 #SBATCH -c 8
 #SBATCH --mem=64G
-#SBATCH -t 0-04:00:00
+#SBATCH -t 0-12:00:00
 #SBATCH -o logs/select_%A_%a.out
 #SBATCH --array=0-8
 source env.sh
