@@ -79,7 +79,13 @@ case 'choose'
         fprintf('Code 150 setting (rank 1000, N %d, scale %g, ridge %g): hold-out Q20 %.5f (Code 150: %.5f), relative difference %.2e\n',ref150.N,ref150.sc,ref150.lam,q0,ref150.q,abs(q0-ref150.q)/ref150.q);
         assert(abs(q0-ref150.q) <= 1e-4*ref150.q,'the Code 150 setting does not reproduce its hold-out score');
     end
-    assert(ch.r >= 1000,'the rule chose rank %d: the two-scale model (modes 201-1000) is not defined for it; stop and ask Brandon',ch.r);
+    if ch.r < 1000
+        assert(DRY,'the rule chose rank %d: the two-scale model (modes 201-1000) is not defined for it; stop and ask Brandon',ch.r);
+        % dry run only (tiny data can favour rank 200): the later stages are tested on the best setting of rank >= 1000
+        best = Inf; for kk = keys(RE), v = sscanf(kk{1},'%f,')'; sk = RE(kk{1}); [mq,a] = min(sk.q); if v(1) >= 1000 && mq < best, best = mq; vB = v; lB = sk.lam(a); end, end
+        fprintf('DRY RUN: the rule chose rank %d; the refit and two-scale stages are tested on rank %d, N %d, scale %g (hold-out Q20 %.4f)\n',ch.r,vB,best);
+        ch.r = vB(1); ch.N = vB(2); ch.scale = vB(3); ch.lam = lB; ch.q = best;
+    end
     save(fullfile(out,'choice_157a.mat'),'ch','logs','-v7'); fid = fopen(rf,'w'); fprintf(fid,'%d %d %.12g\n',ch.r,ch.N,ch.scale); fclose(fid);
     fprintf('EDMD choice settled (%.0f s): the Sol wrapper submits the refit job (%s)\n',toc(T0),rf);
 %% ---------------------------------------------------------------- stage 4: refit, two-scale, models saved
