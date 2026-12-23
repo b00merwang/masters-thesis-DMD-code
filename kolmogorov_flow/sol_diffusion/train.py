@@ -30,7 +30,7 @@ def main():
     ema = copy.deepcopy(model).eval()
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-6)
     steps = 20 if a.smoke else a.steps
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.05)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.25 if a.smoke else 0.05)
     os.makedirs(a.out, exist_ok=True)
     step, t0, log = 0, time.time(), []
     while step < steps:
