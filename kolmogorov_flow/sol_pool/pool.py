@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A list of waiting work for our own running jobs on Sol. A job that has finished its own program goes on with the next piece
 of work from this list until its time limit (worker.sh), instead of giving its GPU back and queueing again.
-bin/sbatch and bin/squeue stand in for Slurm's commands inside a worker, so the choose*.sbatch chains work unchanged: what
-they submit lands in this list. One JSON file, one script copy and one file of variables per piece of work in $POOL/jobs.
+sbatch.sh and squeue.sh stand in for Slurm's commands inside a worker (as $POOL/bin/sbatch and squeue), so the choose*.sbatch
+chains work unchanged: what they submit lands in this list. One JSON file, one script copy and one file of variables per piece of work in $POOL/jobs.
 Python 3.6, standard library only.
     pool.py submit <sbatch arguments>    add work, print its number (below 1,000,000; Slurm's own numbers are above)
     pool.py next <worker> <cores> <GB> <GPUs> <minutes left>    take the first piece that fits, print its number
@@ -246,8 +246,14 @@ def table():
 
 
 if __name__ == "__main__":
-    for d in ("jobs", "beat", "main_ended", "log"):
+    for d in ("jobs", "beat", "main_ended", "log", "bin"):
         os.makedirs(os.path.join(POOL, d), exist_ok=True)
+    for name in ("sbatch", "squeue"):
+        if not os.path.exists(os.path.join(POOL, "bin", name)):
+            try:
+                os.symlink(os.path.join(os.path.dirname(os.path.realpath(__file__)), name + ".sh"), os.path.join(POOL, "bin", name))
+            except FileExistsError:
+                pass
     command, rest = (sys.argv[1:2] or ["help"])[0], sys.argv[2:]
     if command == "submit": submit(rest)
     elif command == "next": take(*rest)

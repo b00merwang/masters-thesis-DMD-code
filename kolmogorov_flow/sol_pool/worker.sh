@@ -33,8 +33,8 @@ while [ "$(left)" -ge 20 ] && [ ! -e "$POOL/STOP" ] && [ $idle -lt 30 ]; do
   # a clean login environment as in a batch job, with the submitted variables and the stand-ins for sbatch and squeue first in the path
   setsid env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" SHELL=/bin/bash POOL="$POOL" ${POOL_TEST:+POOL_TEST=$POOL_TEST REAL_SQUEUE=$REAL_SQUEUE} \
     ${CUDA_VISIBLE_DEVICES:+CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES} timeout -k 90 "${T}m" bash -l -c '
-      source "$1"; export SLURM_CPUS_PER_TASK=$2 SLURM_JOB_ID=$3 SLURM_JOB_NAME=$4 PATH="$5/bin:$PATH"; cd "$6" || exit 1; f=$7; shift 7
-      exec bash "$f" "$@"' pool "$POOL/jobs/$id.env" "$W_CORES" "$id" "$W_NAME" "$HERE" "$W_CWD" "$POOL/jobs/$id.sh" "${W_ARGS[@]}" >> "$W_LOG" 2>&1 < /dev/null &
+      source "$1"; export SLURM_CPUS_PER_TASK=$2 SLURM_JOB_ID=$3 SLURM_JOB_NAME=$4 PATH="$POOL/bin:$PATH"; cd "$5" || exit 1; f=$6; shift 6
+      exec bash "$f" "$@"' pool "$POOL/jobs/$id.env" "$W_CORES" "$id" "$W_NAME" "$W_CWD" "$POOL/jobs/$id.sh" "${W_ARGS[@]}" >> "$W_LOG" 2>&1 < /dev/null &
   P=$!; wait $P; rc=$?; pkill -KILL -s $P 2>/dev/null
   if { [ $rc = 124 ] || [ $rc = 137 ]; } && [ "$W_RESUMES" = 1 ]; then pool requeue "$id"; say "$id $W_NAME stopped at the time limit and put back"
   else pool end "$id" $rc; say "$id $W_NAME ended with code $rc"; fi
