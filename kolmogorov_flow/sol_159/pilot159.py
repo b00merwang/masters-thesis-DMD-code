@@ -589,6 +589,16 @@ def main():
             s0 = Stage(RandomFeatures(pods(R, 40, False), K(min(n, 512)), sc, 1.0, 1), False, None, mirror="linear"); fit(s0, D, tag="   (noise level)", src=base_src); sd = s0.sd; st = None
             for s in (1, 2): st = fitn(f"local {nm}, one save, pass {s}", Stage(RandomFeatures(pods(R, 40, False, s > 1), K(n), sc, 1.0, 1), False, st, mirror=mir), noisy(base_src, sd, c))
 
+    if a.set == "nofit":                           # how far does the transport idea go by itself, with nothing fitted?
+        class Bare:                                 # the vorticity carried along the path, three passes, no K, no damping, no forcing
+            f1, f2 = Advected(True, False, ("extrap",), (1,), half=False), Advected(True, True, ("est",), (1,), half=False)
+
+            def step(m, q, qp):
+                e = hat(m.f1([q, q - qp])[:, 0])
+                for _ in range(2): e = hat(m.f2([q, q - qp, e - q])[:, 0])
+                return e
+        m = Bare(); res = {}; run_model(m, D, cap, res, out, "carried vorticity alone, nothing fitted"); res["diag"] = one_save_diag(m.step, D); say(f"   first save {res['diag']['one_save']:.4f}"); save(out, a.out)
+
     if a.set == "generic_small":                   # the same with small patches, which did best
         for n, R, sc, c in ((1024, 2, 0.5, 2), (1024, 2, 0.5, 1), (1024, 1, 0.5, 2), (1024, 3, 0.5, 2), (1024, 2, 1.0, 2), (1024, 2, 0.25, 2), (2048, 2, 0.5, 2)):
             mk = lambda n, pr: RandomFeatures(pods(R, min(40, 2 * (2 * R + 1) ** 2), False, pr), K(n), sc, 1.0, 1); s0 = Stage(mk(min(n, 512), False), False, None, mirror="linear"); fit(s0, D, tag="   (noise level)", src=base_src); sd = s0.sd; st = None
