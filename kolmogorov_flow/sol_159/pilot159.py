@@ -589,6 +589,11 @@ def main():
             s0 = Stage(RandomFeatures(pods(R, 40, False), K(min(n, 512)), sc, 1.0, 1), False, None, mirror="linear"); fit(s0, D, tag="   (noise level)", src=base_src); sd = s0.sd; st = None
             for s in (1, 2): st = fitn(f"local {nm}, one save, pass {s}", Stage(RandomFeatures(pods(R, 40, False, s > 1), K(n), sc, 1.0, 1), False, st, mirror=mir), noisy(base_src, sd, c))
 
+    if a.set == "generic_small":                   # the same with small patches, which did best
+        for n, R, sc, c in ((1024, 2, 0.5, 2), (1024, 2, 0.5, 1), (1024, 1, 0.5, 2), (1024, 3, 0.5, 2), (1024, 2, 1.0, 2), (1024, 2, 0.25, 2), (2048, 2, 0.5, 2)):
+            mk = lambda n, pr: RandomFeatures(pods(R, min(40, 2 * (2 * R + 1) ** 2), False, pr), K(n), sc, 1.0, 1); s0 = Stage(mk(min(n, 512), False), False, None, mirror="linear"); fit(s0, D, tag="   (noise level)", src=base_src); sd = s0.sd; st = None
+            for s in (1, 2): st = fitn(f"local {n} tanh, linear mirror, patch radius {R}, scale {sc}, noise {c}, one save, pass {s}", Stage(mk(n, s > 1), False, st, mirror="linear"), noisy(base_src, sd, c))
+
     if a.set == "fine":                            # the hybrid on whatever grid P159_N says (128 = the diffusion model's)
         al = (1, 0, -1); src = lambda runs: batches(D, runs, 2, 64 if N == 64 else 16); st = None
         for s in (1, 2, 3):
