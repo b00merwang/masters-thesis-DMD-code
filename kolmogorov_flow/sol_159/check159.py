@@ -21,7 +21,7 @@ def main():
     n = pilot.N; grid = le.Grid(n); which = [1, 2, 15]
     runs = le.load_runs(a.data, which, grid, 300); old = pilot.load(a.data, which, 300)
     for r in which:
-        close(f"run {r}: state", runs[r]["q"], old[r]["q"], 1e-5); close(f"run {r}: energy left out by the grid", runs[r]["outside"], old[r]["tr"], 1e-3)
+        close(f"run {r}: state", runs[r]["q"], old[r]["q"], 1e-5); close(f"run {r}: energy left out, relative to all of it", runs[r]["outside"] + runs[r]["energy"], old[r]["tr"] + old[r]["FE"], 1e-6)
     spectra, lo, hi = le.spectra_and_range(runs, grid); S, Sd = spectra["state"], spectra["change"]
     q = runs[1]["q"]; now, before, after = (torch.fft.rfft2(q[t:t + 8]) for t in (100, 99, 101)); R = n // 64
 
