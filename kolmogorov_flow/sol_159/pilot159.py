@@ -563,6 +563,20 @@ def main():
             for s in (2, 3): st = fitn(f"{nm}, two saves, pass {s}", Stage(Join([Advected(True, True, ("est",), al, source(st)), f2()]), True, st), base_src)
             for i in (1, 2): st = fitn(f"{nm}, two saves, pass 3, refit {i} on own 4-save forecasts", st, own_forecasts(st, D, cap, 4, 8))
 
+    if a.set == "push":                            # the hybrid: what else lowers its error? passes 1 and 2 of each variant
+        al = (1, 0, -1)
+        for nm, n, R, sc, mir, strd in (("256 tanh, patch radius 2", 256, 2, 0.5, False, 2), ("256 tanh, scale 1", 256, 5, 1.0, False, 2), ("256 tanh, scale 0.25", 256, 5, 0.25, False, 2), ("256 tanh, mirror", 256, 5, 0.5, True, 2), ("1024 tanh", 1024, 5, 0.5, False, 2), ("1024 tanh, every save", 1024, 5, 0.5, False, 1)):
+            src = lambda runs, strd=strd: batches(D, runs, strd, 64 if N == 64 else 24); st = None
+            for s in (1, 2):
+                feat = Join([Advected(True, s > 1, ("est",) if s > 1 else ("extrap",), al, source(st) if s > 1 else None), RandomFeatures(pods(R, 40, True, s > 1), K(n), sc, 1.0, 1)])
+                st = fitn(f"carried + {nm}, two saves, pass {s}", Stage(feat, True, st, mirror=mir), src)
+
+    if a.set == "fine":                            # the hybrid on whatever grid P159_N says (128 = the diffusion model's)
+        al = (1, 0, -1); src = lambda runs: batches(D, runs, 2, 64 if N == 64 else 16); st = None
+        for s in (1, 2, 3):
+            feat = Join([Advected(True, s > 1, ("est",) if s > 1 else ("extrap",), al, source(st) if s > 1 else None), RandomFeatures(pods(5 * N // 64, 40, True, s > 1), K(256), 0.5, 1.0, 1)])
+            st = fitn(f"carried + 256 tanh, {N} x {N} grid, two saves, pass {s}", Stage(feat, True, st), src)
+
     if a.set == "deeprandom":                      # passes with bounded random features instead of products
         sc, al = 0.25, 1.0; st = None
         for s in range(1, 4): st, _ = go(f"local tanh, 512 features, two saves, pass {s}", RandomFeatures(pods(5, 40, True, s > 1), K(512), sc, al, s), True, st)
