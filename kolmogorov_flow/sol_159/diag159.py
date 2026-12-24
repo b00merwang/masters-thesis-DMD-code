@@ -2,7 +2,7 @@
 --part nets: first-save error of the trained networks on runs 3 and 4 by wavenumber and by distance moved, their
   forecasts, the diffusion network with 1 to 20 noise-removal steps, and EDMD on the FNO's own last hidden layer.
 --part ablate: the FNO retrained (4 passes) with one ingredient removed, scored on runs 3 and 4.
---part unet_direct / unet_noise: the diffusion model's U-Net trained for 40,000 steps with the settings of Code 156, once to
+--part unet_direct / unet_noise: the diffusion model's U-Net trained for 30,000 steps with the settings of Code 156, once to
   predict the change directly (no noise anywhere) and once as the diffusion model: is it the network or the noise removal?
 The networks are read only; runs 8, 9 and all sealed runs stay closed (except stored FNO forecasts of run 8, compared
 with this port's forecasts to check the port)."""
@@ -169,7 +169,7 @@ def ablate(a, out, extra=False):
 def unet(a, out, direct):
     sys.path.insert(0, a.diff); from model import EDM, UNet; from data import PairDataset, load_runs, load_stats; import copy
     torch.manual_seed(1); np.random.seed(1); tr = [1, 2] if a.dry else P.TRAIN + P.VAL; R0 = load_runs(a.data, tr); R0 = {r: (v[:300], f[:300]) for r, (v, f) in R0.items()} if a.dry else R0
-    st = load_stats(a.data); ds = PairDataset(R0, st); dl = torch.utils.data.DataLoader(ds, batch_size=64, shuffle=True, drop_last=True, num_workers=0 if a.dry else 6, pin_memory=True); steps = 30 if a.dry else 40000
+    st = load_stats(a.data); ds = PairDataset(R0, st); dl = torch.utils.data.DataLoader(ds, batch_size=64, shuffle=True, drop_last=True, num_workers=0 if a.dry else 6, pin_memory=True); steps = 30 if a.dry else 30000
     model = EDM(UNet()).to(DEV); ema = copy.deepcopy(model).eval(); opt = torch.optim.AdamW(model.parameters(), lr=2e-4, weight_decay=1e-6); sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-4, total_steps=steps, pct_start=0.1 if a.dry else 0.05)
     one = lambda net, cond: net.net(torch.zeros(cond.shape[0], 2, 128, 128, device=DEV), cond, torch.zeros(cond.shape[0], device=DEV)); step, t0 = 0, time.time()
     while step < steps:
@@ -190,7 +190,7 @@ def unet(a, out, direct):
                 cond = torch.cat([(p - m) / s, (c - m) / s], 1)
                 with torch.autocast(DEV, torch.bfloat16): d = one(ema, cond) if direct else ema.sample(cond, k, gen)
                 return c + d.float() * dsd + dm
-            report(out, f"U-Net, 40,000 training steps, {'trained to predict the change directly' if direct else f'trained as the diffusion model, {k} noise-removal steps, one sample'}", C.one(f, 128, every=50), C.roll(f, 128, every=100), a.out)
+            report(out, f"U-Net, 30,000 training steps, {'trained to predict the change directly' if direct else f'trained as the diffusion model, {k} noise-removal steps, one sample'}", C.one(f, 128, every=50), C.roll(f, 128, every=100), a.out)
 
 
 if __name__ == "__main__":
