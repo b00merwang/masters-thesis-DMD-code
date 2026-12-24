@@ -255,13 +255,16 @@ def batches(D, runs, stride, bs):
 
 
 def solve(G, c, d, lam, nl, prior=None):
-    """(G/n scaled to unit diagonal + lam on the dictionary part) a = c, optionally shrunk towards prior; in chunks"""
-    out = torch.zeros(G.shape[0], G.shape[1], dtype=torch.complex64, device=DEV); m = G.shape[1]; reg = torch.full((m,), lam, device=DEV, dtype=torch.float64); reg[:nl] = 1e-9; ch = max(1, int(2.5e9 / (16 * m * m)))
+    """(G/n scaled to unit diagonal + lam on the dictionary part) a = c, optionally shrunk towards prior; in chunks. The
+    linear part gets 1e-7, or 1e-5 at wavenumbers where that is not enough (a second pass can be almost linear there)"""
+    out = torch.zeros(G.shape[0], G.shape[1], dtype=torch.complex64, device=DEV); m = G.shape[1]; reg = torch.full((m,), lam, device=DEV, dtype=torch.float64); reg[:nl] = 1e-7; ch = max(1, int(2.5e9 / (16 * m * m)))
     for a in range(0, G.shape[0], ch):
         s = d[a:a + ch].double(); A = G[a:a + ch].to(torch.complex128) / (s[:, :, None] * s[:, None, :]); b = c[a:a + ch].to(torch.complex128) / s
         A.diagonal(dim1=1, dim2=2).add_(reg)
         if prior is not None: b = b + reg * prior[a:a + ch].to(torch.complex128) * s
-        L, info = torch.linalg.cholesky_ex(A)
+        L, info = torch.linalg.cholesky_ex(A); bad = info > 0
+        if bad.any():
+            B = A[bad]; B.diagonal(dim1=1, dim2=2)[:, :nl] += 1e-5; L[bad], i2 = torch.linalg.cholesky_ex(B); info = info.clone(); info[bad] = i2
         x = torch.cholesky_solve(b[:, :, None], L)[:, :, 0]; x[info > 0] = float("nan"); out[a:a + ch] = (x / s).to(torch.complex64)
     return out
 
