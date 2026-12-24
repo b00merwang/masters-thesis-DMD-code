@@ -299,14 +299,26 @@ def rollout(stepf, D, runs, cap, H=H, every=20, bs=64):
                 qn = stepf(q, qp); s = g.sel(qn); amp = s.abs(); s = torch.nan_to_num(s * torch.clamp(cap / amp.clamp(min=1e-20), max=1.0)); q, qp = g.fill(s), q
                 T = Q[j + h + 1]; E[:, h] = SC * ((g.real(q) - T).double() ** 2).sum((1, 2)) + D[r]["tr"][j + h + 1]
             e.append(E); fe.append(torch.stack([D[r]["FE"][j + h + 1] for h in range(H)], 1))
-    e, fe = torch.cat(e), torch.cat(fe); Qh = lambda h: float(torch.sqrt((e[:, :h].sum(1) / fe[:, :h].sum(1)).mean()))
-    return {str(h): Qh(h) for h in (1, 2, 5, 10, 20, 40)}
+    return qtable(torch.cat(e), torch.cat(fe))
+
+
+LEADS = (1, 2, 5, 10, 20, 40)
+
+
+def qtable(e, fe):
+    """Q_h = root mean square over origins of the relative error of the first h saves; squares per origin are kept too"""
+    r = {h: e[:, :h].sum(1) / fe[:, :h].sum(1) for h in LEADS if h <= e.shape[1]}
+    return {**{str(h): float(torch.sqrt(v.mean())) for h, v in r.items()}, "sq_per_origin": {str(h): [round(float(x), 9) for x in v] for h, v in r.items()}}
+
+
+def qline(t):
+    return " ".join(f"{t[str(h)]:.4f}" for h in LEADS if str(h) in t)
 
 
 def run_model(st, D, cap, res, out, name):
     for nm, rr in (("run15", VAL), ("runs34", CHECK)):
         res["Q_" + nm] = rollout(st.step, D, rr, cap)
-    say(f"   {name}: Q1/2/5/10/20/40 run 15 " + " ".join(f"{v:.4f}" for v in res["Q_run15"].values()) + " | runs 3+4 " + " ".join(f"{v:.4f}" for v in res["Q_runs34"].values()))
+    say(f"   {name}: Q1/2/5/10/20/40 run 15 " + qline(res["Q_run15"]) + " | runs 3+4 " + qline(res["Q_runs34"]))
     out[name] = res
 
 
@@ -315,10 +327,15 @@ def save(out, f):
 
 
 def one_save_diag(stepf, D, runs=CHECK, every=5, bs=64):
-    """where the one-save error sits: by ring of wavenumbers and by how far the fluid moves in one save (|u| dt)"""
+    return where((q, stepf(q, qp), qn) for q, qp, qn in batches(D, runs, every, bs))
+
+
+def where(it):
+    """where the one-save error sits: by ring of wavenumbers and by how far the fluid moves in one save (|u| dt).
+    it yields (q^ now, q^ forecast, q^ true) on the 64 band"""
     ring = torch.round(g.k).long(); nr = int(ring.max()) + 1; a = torch.zeros(3, nr, dtype=torch.float64, device=DEV); nb = 12; b = torch.zeros(3, nb, dtype=torch.float64, device=DEV); tot = torch.zeros(3, dtype=torch.float64, device=DEV)
-    for q, qp, qn in batches(D, runs, every, bs):
-        p = stepf(q, qp); e = p - qn; d = qn - q
+    for q, p, qn in it:
+        e = p - qn; d = qn - q
         for i, f in enumerate((e, d, qn)): a[i].index_add_(0, ring, (g.sel(f).abs() ** 2).double().sum(0)); tot[i] += (g.w * f.abs() ** 2).double().sum()
         sp = torch.sqrt((g.vel(q) ** 2).sum(1)) * 0.2; j = (sp / 0.06).long().clamp(max=nb - 1).flatten()
         for i, f in enumerate((e, d)): b[i].index_add_(0, j, (g.vel(f) ** 2).sum(1).double().flatten())
@@ -382,7 +399,7 @@ def main():
     if a.set == "base":
         per = dict(); run_model(type("P", (), dict(step=staticmethod(lambda q, qp: q))), D, cap, per, out, "persistence"); per["diag"] = one_save_diag(lambda q, qp: q, D)
         go("linear, one save", None, False); go("linear, two saves", None, True)
-        for r, n in ((200, 20000), (1000, 30000), (2000, 60000)):
+        for r, n in ((200, 20000), (1000, 30000), (2000, 40000)):
             n = n // 100 if dry else n; r = r // 10 if dry else r; t0 = time.time(); lams = [10.0 ** e for e in range(-10, -2)]; m = GlobalEDMD(D, r, n, 0.25, 1, lams); best = None; tr = []
             for i in range(len(lams)):
                 if m.K[i] is None: tr.append(None); continue
