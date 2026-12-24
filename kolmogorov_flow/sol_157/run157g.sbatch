@@ -13,4 +13,8 @@ module load matlab/2026b
 cd $U/masters-thesis-DMD/kolmogorov_flow
 source sol_157/matlab_retry.sh
 nvidia-smi -L 2>/dev/null
+if [ "$C157_DRY" != 1 ] && [ "$C157_MODE" = train ]; then # no network is trained without the frozen code (jobs may be queued before the freeze)
+  F=$U/drive_mirror/long_157g/frozen_code_157g.txt; for i in $(seq 90); do [ -f $F ] && break; sleep 60; done
+  sha256sum -c $F || { echo "STOP: the code differs from the frozen one"; exit 1; }
+fi
 run_matlab "userpath('$U'); maxNumCompThreads(str2double(getenv('SLURM_CPUS_PER_TASK'))); disp(version); kolmogorov_flow_157g_fno128_two"

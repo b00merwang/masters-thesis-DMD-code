@@ -13,4 +13,9 @@ C=/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow; O=${OUT:-/scratch/b
 cd $C/sol_diffusion; source env.sh; cd $C/sol_159; D=$C/sol_diffusion/kf128_trainval.h5
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-if [ -n "$CMD" ]; then $CMD; else python fit159.py --name $NAME --seed ${SEED:-1} --out $O --data $D $ARGS; fi
+[ -n "$CMD" ] && { $CMD; exit; }
+if [[ "$ARGS" != *--dry* ]]; then             # no hold-out score without the frozen code (jobs may be queued before the freeze)
+  for i in $(seq 90); do [ -f $O/frozen_code_159.txt ] && break; sleep 60; done
+  sha256sum -c $O/frozen_code_159.txt || { echo "STOP: the code differs from the frozen one"; exit 1; }
+fi
+python fit159.py --name $NAME --seed ${SEED:-1} --out $O --data $D $ARGS

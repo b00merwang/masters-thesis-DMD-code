@@ -12,4 +12,5 @@ if [ $CHECK = 1 ]; then [ -n "$j" ] && exit 0; over_limit $OUT/attempts.txt $NAM
 [ -n "$j" ] && { echo $j; exit 0; }
 over_limit $OUT/attempts.txt $NAME && { echo "STOP: $NAME was submitted 3 times without a result" >&2; exit 1; }
 echo $NAME >> $OUT/attempts.txt
-sbatch --parsable -J $NAME -t 1-12:00:00 --export=ALL,C157_MODE=train,C157_M=$M,C157_W=$W,C157_P=$P,C157_SEED=$SD $S
+[ "$C157_DRY" = 1 ] && L="--gres=none -p htc -t 0-01:00:00" || L="-t 1-12:00:00" # the dry run uses CPU nodes
+sbatch --parsable -J $NAME $L --export=ALL,C157_MODE=train,C157_M=$M,C157_W=$W,C157_P=$P,C157_SEED=$SD $S
