@@ -48,8 +48,11 @@ def fno_hidden(p, x):
 def fno_step(p, x): return x + pw(p["W2"], p["b2"], fno_hidden(p, x))
 
 
-def stats(f):
-    with h5py.File(f, "r") as h: return [torch.tensor(np.array(h[k]).ravel(), device=DEV, dtype=torch.float32).view(1, 2, 1, 1) for k in ("vm", "vs")]
+def stats(f, data):
+    """channel mean and standard deviation the network was trained with (Code 157f kept them in an old-format .mat file, which
+    this environment cannot read; they are the ones stored with the 128 x 128 data)"""
+    keys, f = (("vm", "vs"), f) if h5py.is_hdf5(f) else (("stats/mean", "stats/std"), data)
+    with h5py.File(f, "r") as h: return [torch.tensor(np.array(h[k]).ravel(), device=DEV, dtype=torch.float32).view(1, 2, 1, 1) for k in keys]
 
 
 # ------------------------------------------------------------------ scoring on runs 3 and 4 (fields kept on the 128 grid in memory)
@@ -89,7 +92,7 @@ def report(out, name, one, roll, f):
 def nets(a, out):
     C = Check(a.check, 400 if a.dry else 10 ** 9); evr = 100 if a.dry else 20
     for lab, d, n in (("FNO 64 x 64, 16 passes", "long_157b", 64), ("FNO 128 x 128, 16 passes", "long_157f", 128)):
-        p = fno_load(f"{R}/{d}/nets/net_m32_w64_p16_s1.mat"); m, s = stats(f"{R}/{d}/prep_{d[5:]}.mat"); step = lambda q, c: fno_step(p, (c - m) / s) * s + m
+        p = fno_load(f"{R}/{d}/nets/net_m32_w64_p16_s1.mat"); m, s = stats(f"{R}/{d}/prep_{d[5:]}.mat", a.data); step = lambda q, c: fno_step(p, (c - m) / s) * s + m
         with torch.no_grad():
             if n == 64:                           # does the port reproduce the MATLAB network? (stored forecasts of run 8, first origins)
                 with h5py.File(f"{R}/{d}/nets/net_m32_w64_p16_s1.mat", "r") as h, h5py.File(a.data, "r") as v:
@@ -136,7 +139,7 @@ def fno_init(m, w, depth, proj, seed):
 
 
 def ablate(a, out):
-    C = Check(a.check, 400 if a.dry else 10 ** 9); m, s = stats(f"{R}/long_157b/prep_157b.mat"); X = {}
+    C = Check(a.check, 400 if a.dry else 10 ** 9); m, s = stats(f"{R}/long_157b/prep_157b.mat", a.data); X = {}
     with h5py.File(a.data, "r") as f:
         for r in ([1, 15] if a.dry else P.TRAIN + P.VAL):
             V = f[f"run_{r}/V"]; n = 300 if a.dry else V.shape[0]; X[r] = torch.cat([((band(torch.from_numpy(V[i:min(i + 500, n)]).to(DEV), 64) - m) / s) for i in range(0, n, 500)])
