@@ -24,19 +24,22 @@ import time
 POOL = os.environ.get("POOL", "/scratch/bhwang10/k154/pool")
 SQUEUE = os.environ.get("REAL_SQUEUE", "/packages/apps/slurm-x86_64/current/bin/squeue")
 JOBS, LOCK = os.path.join(POOL, "jobs"), os.path.join(POOL, "lock")
+ONLY = os.environ.get("POOL_ONLY", "")                  # a worker with another type of GPU takes only work with these names
 STALE = 900                                             # a worker without a sign of life for this many seconds is gone
 
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
 KINDS = [(r"choose", 0, 45, False),
          (r"^kf157h_final", 0, 30, False),
-         (r"^kf159_", 1, None, False),
-         (r"^kf157h_lr.*_200000_", 2, 60, True),
-         (r"^kf157h_lr", 2, 60, True),
-         (r"^kf157[bfg]_m\d", 3, 60, True),
-         (r"^kf157d_train", 4, 60, True),
-         (r"^kf157c_final_1\d{5}_", 5, 540, False),
-         (r"^kf157c_final_[5-9]\d{4}_", 5, 240, False),
-         (r"^kf157a_refit", 5, 1200, False)]
+         (r"^kf157h_lr.*_200000_", 1, 60, True),        # the longest chain of all: four more networks follow
+         (r"^kf157[fg]_m\d+_w\d+_p64_s1$", 2, 60, True), # takes minutes: 64 passes are over the 24-hour cap
+         (r"^kf159_", 3, None, False),
+         (r"^kf157h_lr", 4, 60, True),
+         (r"^kf157[bfg]_m.*_s1$", 5, 60, True),          # the FNO rules wait for these
+         (r"^kf157d_t(rain|est)", 6, 60, True),
+         (r"^kf157[bfg]_m\d", 7, 60, True),              # more seeds of an FNO
+         (r"^kf157c_final_1\d{5}_", 8, 540, False),
+         (r"^kf157c_final_[5-9]\d{4}_", 8, 240, False),
+         (r"^kf157a_refit", 8, 1200, False)]
 MEASURED_GB = [(r"^kf157[fg]_m\d", 60)]                 # asks for 96 GB, but its measured peak is 22 GB
 KEEP = re.compile(r"^(C15\d_\w+|DRY|FINAL|RUN|RUNS|LR|STEPS|SEED|TAG|K|ST|NAME|ARGS|OUT|CMD|KIND|STAGES)$")   # passed on by --export=ALL
 
@@ -45,7 +48,7 @@ def kind(job):
     for pattern, order, minutes, resumes in KINDS:
         if re.search(pattern, job["name"]):
             return order, 1 if os.environ.get("POOL_TEST") else (job["limit"] if minutes is None else minutes), resumes
-    return 6, job["limit"], False
+    return 9, job["limit"], False
 
 
 def memory(job):
@@ -203,7 +206,7 @@ def take(worker, cores, gb, gpus, left):
                 if age > STALE:
                     j.update(dict(state="WAITING", worker=None) if kind(j)[2] else dict(state="ENDED", code=255)); save(j)
         for j in sorted(jobs.values(), key=lambda j: (kind(j)[0], j["id"])):
-            if j["state"] != "WAITING":
+            if j["state"] != "WAITING" or not re.search(ONLY, j["name"]):
                 continue
             ok = ready(j, jobs, slurm)
             if ok is None:
