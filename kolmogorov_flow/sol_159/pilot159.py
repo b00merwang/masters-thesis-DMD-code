@@ -412,17 +412,19 @@ def where(it):
 # ------------------------------------------------------------------ the thesis model for reference: POD coordinates + tanh features
 class GlobalEDMD:
     """Code 157a's random-feature EDMD (POD coordinates of the whole field, tanh features, one dense K, clipping to the
-    training range), single precision features, double precision fit"""
+    training range), single precision features, double precision fit. hist: the last change of the coordinates as a
+    second set of inputs, so the model sees two saves like the diffusion model"""
 
-    def __init__(s, D, r, n, sc, seed, lams, stride=1):
-        C = sum((D[i]["q"].flatten(1).T.double() @ D[i]["q"].flatten(1).double()) for i in TRAIN); lam, V = torch.linalg.eigh(C); s.V = V.flip(1)[:, :r]
+    def __init__(s, D, r, n, sc, seed, lams, hist=False):
+        C = sum((D[i]["q"].flatten(1).T.double() @ D[i]["q"].flatten(1).double()) for i in TRAIN); lam, V = torch.linalg.eigh(C); s.V = V.flip(1)[:, :r]; s.r, s.hist = r, hist
         X = {i: D[i]["q"].flatten(1).double() @ s.V for i in TRAIN}; Xa = torch.cat(list(X.values())); s.m, s.s = Xa.mean(0), Xa.std(0); s.pre = s.s / torch.sqrt((s.s ** 2).mean()); U = {i: (x - s.m) / s.s for i, x in X.items()}
         Ua = torch.cat(list(U.values())); s.lo, s.hi = Ua.min(0).values, Ua.max(0).values; del Xa, Ua
-        gen = torch.Generator().manual_seed(seed); s.W = (sc * torch.randn(n, r, generator=gen) / math.sqrt(r)).double().to(DEV); s.b = (2 * torch.rand(n, generator=gen) - 1).double().to(DEV); s.n = n
-        m = n + r; G = torch.zeros(m, m, dtype=torch.float64, device=DEV); A = torch.zeros(m, r, dtype=torch.float64, device=DEV)
+        if hist: s.sv = torch.cat([u[1:] - u[:-1] for u in U.values()]).std(0); s.pre = torch.cat([s.pre, s.pre]); U = {i: torch.cat([u[1:], (u[1:] - u[:-1]) / s.sv], 1) for i, u in U.items()}
+        ri = s.pre.numel(); gen = torch.Generator().manual_seed(seed); s.W = (sc * torch.randn(n, ri, generator=gen) / math.sqrt(ri)).double().to(DEV); s.b = (2 * torch.rand(n, generator=gen) - 1).double().to(DEV); s.n = n
+        m = n + ri; G = torch.zeros(m, m, dtype=torch.float64, device=DEV); A = torch.zeros(m, r, dtype=torch.float64, device=DEV)
         for i in TRAIN:
             for a in range(0, len(U[i]) - 1, 4000):
-                u = U[i][a:min(a + 4000, len(U[i]) - 1)]; P = s.lift(u); G.addmm_(P.T, P); A.addmm_(P.T, U[i][a + 1:a + 1 + len(u)])
+                u = U[i][a:min(a + 4000, len(U[i]) - 1)]; P = s.lift(u); G.addmm_(P.T, P); A.addmm_(P.T, U[i][a + 1:a + 1 + len(u), :r])
         dg = torch.diagonal(G).clone(); s.K = []
         for l in lams:
             G.diagonal().copy_(dg + l * dg.mean()); L, info = torch.linalg.cholesky_ex(G); s.K.append(torch.cholesky_solve(A, L) if info == 0 else None); del L
@@ -435,7 +437,9 @@ class GlobalEDMD:
         s.k = s.K[i]
 
     def step(s, q, qp):
-        u = (g.real(q).flatten(1).double() @ s.V - s.m) / s.s; u = (s.lift(u) @ s.k).clamp(s.lo, s.hi)
+        c = lambda q: (g.real(q).flatten(1).double() @ s.V - s.m) / s.s; u = c(q)
+        if s.hist: u = torch.cat([u, (u - c(qp)) / s.sv], 1)
+        u = (s.lift(u) @ s.k).clamp(s.lo, s.hi)
         return hat(((u * s.s + s.m) @ s.V.T).float().view(-1, N, N))
 
 
@@ -461,6 +465,15 @@ def main():
 
     def pods(R, r, hist, prev=False):            # local coefficients for the state, the last change, and the model's own estimated change
         return [LocalPOD(S, R, r)] + ([LocalPOD(Sd, R, r)] if hist else []) + ([LocalPOD(Sd, R, r)] if prev else [])
+
+    if a.set == "base2":                           # the thesis model with two saves as input
+        for r, n in ((200, 20000), (1000, 30000)):
+            n = n // 100 if dry else n; r = r // 10 if dry else r; lams = [10.0 ** e for e in range(-10, -2)]; m = GlobalEDMD(D, r, n, 0.25, 1, lams, hist=True); best = None
+            for i in range(len(lams)):
+                if m.K[i] is None: continue
+                m.pick(i); v = rollout(m.step, D, VAL, cap)
+                if best is None or v["20"] < best[0]: best = (v["20"], i)
+            m.pick(best[1]); res = dict(ridge=lams[best[1]]); run_model(m, D, cap, res, out, f"global EDMD, two saves, rank {r}, {n} features"); res["diag"] = one_save_diag(m.step, D); say(f"   ridge {res['ridge']:.0e}, first save {res['diag']['one_save']:.4f}"); save(out, a.out); del m; torch.cuda.empty_cache() if DEV == "cuda" else None
 
     if a.set == "base":
         per = dict(); run_model(type("P", (), dict(step=staticmethod(lambda q, qp: q))), D, cap, per, out, "persistence"); per["diag"] = one_save_diag(lambda q, qp: q, D)
