@@ -32,20 +32,22 @@ def main():
     p.add_argument("--name", required=True); p.add_argument("--seed", type=int, default=1); p.add_argument("--out", required=True)
     p.add_argument("--passes", type=int, default=0, help="fit exactly this many passes (0: add passes by the rule)")
     p.add_argument("--data", default="kf128_trainval.h5"); p.add_argument("--dry", action="store_true", help="300 saves per run")
+    p.add_argument("--check", default="", help="before the freeze only: score on old test runs 3 and 4 from this file, not on hold-out")
     a = p.parse_args(); setting = parse(a.name); t0 = time.time(); os.makedirs(a.out, exist_ok=True)
     say = lambda *x: print(f"[{time.time() - t0:6.0f} s]", *x, flush=True)
-    grid = le.Grid(setting["grid"]); runs = le.load_runs(a.data, le.TRAIN + le.HOLDOUT, grid, 300 if a.dry else None)
-    holdout = {r: runs.pop(r) for r in le.HOLDOUT}; say(f"{a.name}, seed {a.seed}: {sum(len(r['q']) for r in runs.values())} training saves on {le.DEV}")
+    grid = le.Grid(setting["grid"]); cap = 300 if a.dry else None; runs = le.load_runs(a.data, le.TRAIN, grid, cap)
+    holdout = le.load_runs(a.check, [3, 4], grid, cap) if a.check else le.load_runs(a.data, le.HOLDOUT, grid, cap); where = "old test runs 3 and 4" if a.check else "hold-out"
+    say(f"{a.name}, seed {a.seed}: {sum(len(r['q']) for r in runs.values())} training saves on {le.DEV}")
     scores = []
 
     def keep_going(model, summaries):
         """score the newest pass on hold-out; go on while Q20 falls"""
         n = len(model.passes)
         if n == 0: return True
-        t1 = time.time(); e, _, fe = (torch.cat(x) for x in zip(*(le.squared_errors([model], holdout[r]) for r in le.HOLDOUT)))
+        t1 = time.time(); e, _, fe = (torch.cat(x) for x in zip(*(le.squared_errors([model], run) for run in holdout.values())))
         q = le.q_table(e, fe); s = summaries[-1]; scores.append(dict(passes=n, Q=q, sq_per_origin={h: (e[:, :int(h)].sum(1) / fe[:, :int(h)].sum(1)).tolist() for h in ("5", "20", "40")}, **s))
         say(f"pass {n}: {s['columns']} columns, one-save error on run 15 {s['one_save_error']:.4f} (no change {s['no_change']:.4f}), {s['groups']} groups, fit {s['seconds']:.0f} s;",
-            f"hold-out Q1/2/5/10/20/40 over {len(e)} origins", " ".join(f"{v:.4f}" for v in q.values()), f"({time.time() - t1:.0f} s)")
+            f"{where} Q1/2/5/10/20/40 over {len(e)} origins", " ".join(f"{v:.4f}" for v in q.values()), f"({time.time() - t1:.0f} s)")
         if a.passes: return n < a.passes
         return n < (3 if a.dry else MAX_PASSES) and (n == 1 or q["20"] < scores[-2]["Q"]["20"])
 
@@ -56,7 +58,7 @@ def main():
                device=torch.cuda.get_device_name() if le.DEV == "cuda" else "cpu", scores=scores)
     torch.save(model, f + ".tmp"); os.replace(f + ".tmp", f + ".pt")
     json.dump(res, open(f + ".tmp", "w")); os.replace(f + ".tmp", f + ".json")
-    say(f"{a.name}: best {best['passes']} passes, hold-out Q20 {res['Q20']:.4f}, {res['parameters'] / 1e6:.2f} million fitted numbers, peak GPU memory {res['peak_gpu_gb'] or 0:.0f} GB")
+    say(f"{a.name}: best {best['passes']} passes, {where} Q20 {res['Q20']:.4f}, {res['parameters'] / 1e6:.2f} million fitted numbers, peak GPU memory {res['peak_gpu_gb'] or 0:.0f} GB")
 
 
 if __name__ == "__main__":
