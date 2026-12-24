@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""A list of waiting work for our own running jobs on Sol. A job that has finished its own program goes on with the next piece
+of work from this list until its time limit (worker.sh), instead of giving its GPU back and queueing again.
+bin/sbatch and bin/squeue stand in for Slurm's commands inside a worker, so the choose*.sbatch chains work unchanged: what
+they submit lands in this list. One JSON file, one script copy and one file of variables per piece of work in $POOL/jobs.
+Python 3.6, standard library only.
+    pool.py submit <sbatch arguments>    add work, print its number (below 1,000,000; Slurm's own numbers are above)
+    pool.py next <worker> <cores> <GB> <GPUs> <minutes left>    take the first piece that fits, print its number
+    pool.py show <number>                its settings as shell variables, for worker.sh
+    pool.py end <number> <exit code>     mark it as ended
+    pool.py requeue <number>             put interrupted work back (its code resumes from a checkpoint)
+    pool.py find <name>                  number of the waiting or running piece with this name
+    pool.py list                         table of everything"""
+import json
+import os
+import random
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+POOL = os.environ.get("POOL", "/scratch/bhwang10/k154/pool")
+SQUEUE = os.environ.get("REAL_SQUEUE", "/packages/apps/slurm-x86_64/current/bin/squeue")
+JOBS, LOCK = os.path.join(POOL, "jobs"), os.path.join(POOL, "lock")
+STALE = 900                                             # a worker without a sign of life for this many seconds is gone
+
+# name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
+KINDS = [(r"choose", 0, 45, False),
+         (r"^kf157h_final", 0, 30, False),
+         (r"^kf157h_lr.*_200000_", 1, 60, True),
+         (r"^kf157h_lr", 2, 60, True),
+         (r"^kf159_", 2, None, False),
+         (r"^kf157[bfg]_m\d", 3, 60, True),
+         (r"^kf157d_train", 4, 60, True),
+         (r"^kf157c_final_1\d{5}_", 5, 540, False),
+         (r"^kf157c_final_[5-9]\d{4}_", 5, 240, False),
+         (r"^kf157a_refit", 5, 1200, False)]
+MEASURED_GB = [(r"^kf157[fg]_m\d", 60)]                 # asks for 96 GB, but its measured peak is 22 GB
+KEEP = re.compile(r"^(C15\d_\w+|DRY|FINAL|RUN|RUNS|LR|STEPS|SEED|TAG|K|ST|NAME|ARGS|OUT|CMD|KIND|STAGES)$")   # passed on by --export=ALL
+
+
+def kind(job):
+    for pattern, order, minutes, resumes in KINDS:
+        if re.search(pattern, job["name"]):
+            return order, 1 if os.environ.get("POOL_TEST") else (job["limit"] if minutes is None else minutes), resumes
+    return 6, job["limit"], False
+
+
+def memory(job):
+    return min([gb for pattern, gb in MEASURED_GB if re.search(pattern, job["name"])] + [job["gb"]])
+
+
+class Lock:
+    """only one process at a time reads and changes the list (mkdir is atomic on the shared disk)"""
+    def __enter__(self):
+        start = time.time()
+        while True:
+            try:
+                return os.mkdir(LOCK)
+            except FileExistsError:
+                try:
+                    if time.time() - os.stat(LOCK).st_mtime > 120:                              # left behind by a killed process
+                        os.rename(LOCK, "%s_old_%d_%d" % (LOCK, os.getpid(), time.time()))
+                except FileNotFoundError:
+                    pass
+                if time.time() - start > 600:
+                    sys.exit("pool: could not get the lock in 10 minutes")
+                time.sleep(0.2 + 0.3 * random.random())
+
+    def __exit__(self, *_):
+        os.rmdir(LOCK)
+
+
+def path(number, end=".json"):
+    return os.path.join(JOBS, str(number) + end)
+
+
+def load():
+    out = {}
+    for f in os.listdir(JOBS):
+        if f.endswith(".json"):
+            with open(os.path.join(JOBS, f)) as h:
+                job = json.load(h)
+            out[job["id"]] = job
+    return out
+
+
+def save(job):
+    tmp = path(job["id"], ".tmp")
+    with open(tmp, "w") as h:
+        json.dump(job, h, indent=1)
+    os.replace(tmp, path(job["id"]))
+
+
+def minutes(text):
+    """Slurm's time formats: minutes, H:MM:SS, D-HH:MM:SS"""
+    days, _, rest = text.rpartition("-")
+    p = [int(x) for x in rest.split(":")]
+    if days:
+        p += [0] * (3 - len(p))
+    elif len(p) == 1:
+        return p[0]
+    elif len(p) == 2:
+        p = [0] + p
+    return int(days or 0) * 1440 + p[0] * 60 + p[1] + (p[2] > 0)
+
+
+def gigabytes(text):
+    m = re.match(r"^(\d+)([GM]?)$", text)
+    return int(m.group(1)) / (1 if m.group(2) == "G" else 1024)
+
+
+def options(argv):
+    """sbatch options as a dictionary, the script and its arguments"""
+    short = {"-J": "job-name", "-c": "cpus-per-task", "-t": "time", "-o": "output", "-p": "partition", "-q": "qos"}
+    known = set(short.values()) | {"mem", "gres", "dependency", "export"}
+    opt, i = {}, 0
+    while i < len(argv) and argv[i].startswith("-"):
+        a = argv[i]
+        if a == "--parsable":
+            opt["parsable"] = True
+        elif a in short:
+            i += 1; opt[short[a]] = argv[i]
+        else:
+            key, eq, value = a[2:].partition("=")
+            if not a.startswith("--") or key not in known:
+                sys.exit("pool: sbatch option %s is not supported" % a)
+            if not eq:
+                i += 1; value = argv[i]
+            opt[key] = value
+        i += 1
+    return opt, argv[i:]
+
+
+def submit(argv):
+    opt, rest = options(argv)
+    script = os.path.abspath(rest[0])
+    head = {}
+    with open(script) as h:
+        for line in h:
+            if line.startswith("#SBATCH"):
+                head.update(options(shlex.split(line[7:], comments=True))[0])
+    o = dict(head, **opt)
+    names = [x for x in o.get("export", "ALL").split(",") if x]
+    env = {k: v for k, v in os.environ.items() if KEEP.match(k)} if "ALL" in names else {}
+    env.update(x.split("=", 1) for x in names if "=" in x)
+    after = [(d.split(":")[0], [int(x) for x in d.split(":")[1:]]) for d in o.get("dependency", "").split(",") if d]
+    if any(t not in ("afterany", "afterok") for t, _ in after):
+        sys.exit("pool: dependency %s is not supported" % o["dependency"])
+    job = dict(name=o.get("job-name", os.path.basename(script)), script=script, args=rest[1:], cwd=os.getcwd(), after=after,
+               cores=int(o.get("cpus-per-task", 1)), gb=gigabytes(o.get("mem", "4G")), gpus=0 if o.get("gres", "none") == "none" else 1,
+               limit=minutes(o.get("time", "60")), state="WAITING", worker=None, runs=0, code=None, submitted=time.time())
+    with Lock():
+        job["id"] = max([10000] + list(load())) + 1
+        out = o.get("output", "pool_%x_%j.out").replace("%x", job["name"]).replace("%j", str(job["id"]))
+        job["log"] = os.path.join(job["cwd"], out)
+        shutil.copyfile(script, path(job["id"], ".sh"))
+        with open(path(job["id"], ".env"), "w") as h:
+            h.writelines("export %s=%s\n" % (k, shlex.quote(v)) for k, v in sorted(env.items()))
+        save(job)
+    print(job["id"] if o.get("parsable") else "Submitted batch job %d" % job["id"])
+
+
+def slurm_ended(numbers):
+    """of these Slurm jobs, the ones whose own program has ended (noted by their worker) or that have left the queue"""
+    ended = {n for n in numbers if os.path.exists(os.path.join(POOL, "main_ended", str(n)))}
+    for n in numbers - ended:
+        r = subprocess.run([SQUEUE, "-h", "-j", str(n), "-o", "%T"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        text, err = r.stdout.decode().strip(), r.stderr.decode()
+        if (r.returncode == 0 and not text) or "Invalid job id" in err:
+            ended.add(n)
+    return ended
+
+
+def ready(job, jobs, slurm):
+    """True: may start; False: wait; None: it can never start (afterok on work that failed)"""
+    for how, numbers in job["after"]:
+        for n in numbers:
+            if n >= 1000000:
+                if n not in slurm:
+                    return False
+            elif n in jobs and jobs[n]["state"] != "ENDED":
+                return False
+            elif how == "afterok" and (n not in jobs or jobs[n]["code"] != 0):
+                return None
+    return True
+
+
+def take(worker, cores, gb, gpus, left):
+    cores, gb, gpus, left = int(cores), float(gb), int(gpus), int(left)
+    waiting = [j for j in load().values() if j["state"] == "WAITING"]
+    slurm = slurm_ended({n for j in waiting for _, ns in j["after"] for n in ns if n >= 1000000})
+    with Lock():
+        jobs = load()
+        for j in jobs.values():                                                 # work of a worker that has disappeared
+            if j["state"] == "RUNNING":
+                try:
+                    age = time.time() - os.stat(os.path.join(POOL, "beat", str(j["worker"]))).st_mtime
+                except FileNotFoundError:
+                    age = STALE + 1
+                if age > STALE:
+                    j.update(dict(state="WAITING", worker=None) if kind(j)[2] else dict(state="ENDED", code=255)); save(j)
+        for j in sorted(jobs.values(), key=lambda j: (kind(j)[0], j["id"])):
+            if j["state"] != "WAITING":
+                continue
+            ok = ready(j, jobs, slurm)
+            if ok is None:
+                j.update(state="ENDED", code=254); save(j); continue
+            if not ok or j["cores"] > cores or memory(j) > gb or j["gpus"] > gpus or kind(j)[1] > left:
+                continue
+            if gpus and not j["gpus"] and kind(j)[0] > 0:                       # a GPU is lent to work without a GPU only for the short rule stages
+                continue
+            j.update(state="RUNNING", worker=worker, runs=j["runs"] + 1, started=time.time()); save(j)
+            return print(j["id"])
+
+
+def change(number, **new):
+    with Lock():
+        with open(path(number)) as h:
+            job = json.load(h)
+        job.update(new); save(job)
+
+
+def show(number):
+    with open(path(number)) as h:
+        j = json.load(h)
+    for k, v in (("NAME", j["name"]), ("CWD", j["cwd"]), ("LOG", j["log"]), ("CORES", j["cores"]), ("RESUMES", int(kind(j)[2]))):
+        print("W_%s=%s" % (k, shlex.quote(str(v))))
+    print("W_ARGS=(%s)" % " ".join(shlex.quote(a) for a in j["args"]))
+
+
+def find(name):
+    for j in load().values():
+        if j["name"] == name and j["state"] != "ENDED":
+            return print(j["id"])
+
+
+def table():
+    jobs = load(); clock = lambda t: time.strftime("%b %d %I:%M %p", time.localtime(t)) if t else "-"
+    for j in sorted(jobs.values(), key=lambda j: ({"RUNNING": 0, "WAITING": 1, "ENDED": 2}[j["state"]], kind(j)[0], j["id"])):
+        after = ",".join(str(n) for _, ns in j["after"] for n in ns if n >= 1000000 or (n in jobs and jobs[n]["state"] != "ENDED"))
+        print("%6d %-8s %-36s worker %-8s run %d started %-15s code %-4s %s" % (j["id"], j["state"], j["name"], j["worker"] or "-", j["runs"],
+              clock(j.get("started")), "-" if j["code"] is None else j["code"], "after " + after if after and j["state"] == "WAITING" else ""))
+
+
+if __name__ == "__main__":
+    for d in ("jobs", "beat", "main_ended", "log"):
+        os.makedirs(os.path.join(POOL, d), exist_ok=True)
+    command, rest = (sys.argv[1:2] or ["help"])[0], sys.argv[2:]
+    if command == "submit": submit(rest)
+    elif command == "next": take(*rest)
+    elif command == "show": show(int(rest[0]))
+    elif command == "end": change(int(rest[0]), state="ENDED", code=int(rest[1]), ended=time.time())
+    elif command == "requeue": change(int(rest[0]), state="WAITING", worker=None)
+    elif command == "find": find(rest[0])
+    elif command == "list": table()
+    else: print(__doc__)
