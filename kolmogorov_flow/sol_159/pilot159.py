@@ -574,6 +574,16 @@ def main():
                 feat = Join([Advected(True, s > 1, ("est",) if s > 1 else ("extrap",), al, source(st) if s > 1 else None), RandomFeatures(pods(R, 40, True, s > 1), K(n), sc, 1.0, 1)])
                 st = fitn(f"carried + {nm}, two saves, pass {s}", Stage(feat, True, st, mirror=mir), src)
 
+    if a.set == "best":                            # carried quantities + local products + mirror observables
+        al = (1, 0, -1)
+        for nm, r, mir, c in (("products of 8, linear mirror", 8, "linear", 0), ("products of 8, mirror", 8, True, 0), ("products of 12, linear mirror", 12, "linear", 0), ("products of 8, linear mirror, noise 1", 8, "linear", 1)):
+            st = None; src = base_src if N == 64 else (lambda runs: batches(D, runs, 2, 16))
+            for s in (1, 2, 3):
+                feat = Join([Advected(True, s > 1, ("est",) if s > 1 else ("extrap",), al, source(st) if s > 1 else None), Products(pods(5 * N // 64, r, True, s > 1))])
+                st = fitn(f"carried + {nm}, {N} x {N}, two saves, pass {s}", Stage(feat, True, st, mirror=mir), noisy(src, st.sd if st else sd1, c) if c else src)
+                if s == 1 and c == 0: sd1 = st.sd
+            if N > 64: break
+
     if a.set == "generic":                         # no carried quantities: local features, K per wavenumber, noise removal, passes
         for nm, n, R, sc, mir, c in (("512 tanh, mirror", 512, 5, 0.5, True, 2), ("512 tanh, linear mirror", 512, 5, 0.5, "linear", 2), ("512 tanh, linear mirror, patch radius 2", 512, 2, 0.5, "linear", 2), ("1024 tanh, linear mirror", 1024, 5, 0.5, "linear", 2), ("1024 tanh, linear mirror, noise 3", 1024, 5, 0.5, "linear", 3), ("2048 tanh, linear mirror", 2048, 5, 0.5, "linear", 2)):
             s0 = Stage(RandomFeatures(pods(R, 40, False), K(min(n, 512)), sc, 1.0, 1), False, None, mirror="linear"); fit(s0, D, tag="   (noise level)", src=base_src); sd = s0.sd; st = None
