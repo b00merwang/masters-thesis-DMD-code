@@ -65,6 +65,7 @@ def main():
     close("model read back from its file", le.squared_errors([again], runs[2])[0], e, 1e-12)
     e2, e21, _ = le.squared_errors([model, le.fit(setting, runs, 2, lambda m, s: len(m.passes) < 2, memory=4e9)[0]], runs[2])
     print(f"two seeds: error of their mean {float(e2.mean()):.4g}, mean error of one {float(e21.mean()):.4g}"); assert float(e2.mean()) < float(e21.mean())
+    capped, _ = le.fit(setting, runs, 1, lambda m, s: len(m.passes) < 2, memory=16 * 70 ** 2 * 300, hours=1e-6); assert capped.over_cap and not capped.passes; print("a fit over the time cap stops after its first group of wavenumbers")
     print("ALL CHECKS PASSED", n)
 
 
