@@ -208,7 +208,7 @@ def transport_law(D, pod, power, stride=20, bs=64, kmax=5):
 
 def source(st):
     """the constant term of a fitted stage as a field: the part of the change that is the same at every save (the forcing)"""
-    return g.fill(st.a[None, :, st.nl - 1])[0]
+    return g.fill(st.a[None, :, st.ic])[0]
 
 
 class Join:
@@ -225,8 +225,10 @@ class Stage:
     ('spectral'), with one set of coefficients in flux form for all wavenumbers ('shared'), or per wavenumber shrunk
     towards the shared ones ('shrunk')."""
 
-    def __init__(s, feat, hist, prev, kmode="spectral"):
-        s.feat, s.hist, s.prev, s.kmode = feat, hist, prev, kmode
+    def __init__(s, feat, hist, prev, kmode="spectral", mirror=False):
+        """mirror: also the complex conjugates (the observables at the opposite wavenumber). A shift-symmetric flow does
+        not need them; the forcing fixes the phase of one wavenumber, and there the pair k, -k is coupled"""
+        s.feat, s.hist, s.prev, s.kmode, s.mirror = feat, hist, prev, kmode, mirror
 
     def fields(s, q, qp):
         f = [q]
@@ -235,10 +237,11 @@ class Stage:
         return f
 
     def design(s, q, qp):
-        f = s.fields(q, qp); lin = torch.stack([g.sel(x) for x in f] + [torch.ones(q.shape[0], g.nk, device=DEV, dtype=torch.complex64)], 1)
+        f = s.fields(q, qp); lin = torch.stack([g.sel(x) for x in f] + [torch.ones(q.shape[0], g.nk, device=DEV, dtype=torch.complex64)], 1); s.ic = len(f)
+        if s.mirror: lin = torch.cat([lin, lin[:, :s.ic].conj()], 1)
         s.nl = lin.shape[1]
         if s.feat is None: return lin
-        return torch.cat([lin, g.sel(hat(s.feat(f))) / N], 1)
+        d = g.sel(hat(s.feat(f))) / N; return torch.cat([lin, d, d.conj()] if s.mirror else [lin, d], 1)
 
     def step(s, q, qp):
         return q + g.fill(torch.einsum("bnk,kn->bk", s.design(q, qp), s.a))
@@ -287,7 +290,9 @@ def noisy(src, sd, c, seed=7):
 
 
 def clip(q, cap):
-    s = g.sel(q); return g.fill(torch.nan_to_num(s * torch.clamp(cap / s.abs().clamp(min=1e-20), max=1.0)))
+    """every wavenumber's size kept inside the range seen in training, as the thesis EDMD clips its coordinates (the forced
+    wavenumber hardly varies in size, so this holds it at its level)"""
+    s = g.sel(q); m = s.abs().clamp(min=1e-20); return g.fill(torch.nan_to_num(s * (torch.minimum(torch.maximum(m, cap[0]), cap[1]) / m)))
 
 
 def fit(st, D, stride=2, bs=64, lams=LAMS, tag="", src=None):
@@ -437,9 +442,10 @@ def main():
     p.add_argument("--data", default="kf128_trainval.h5"); p.add_argument("--check", default="kf128_runs3and4.h5"); a = p.parse_args(); dry = a.dry
     torch.manual_seed(0); D = load(a.data, TRAIN[:2] + VAL if dry else TRAIN + VAL, 300 if dry else 10 ** 9); D.update(load(a.check, CHECK, 300 if dry else 10 ** 9))
     if dry: TRAIN[:] = TRAIN[:2]
-    S = torch.zeros(N, N // 2 + 1, device=DEV, dtype=torch.float64); Sd = S.clone(); cap = torch.zeros(g.nk, device=DEV); nS = 0
+    S = torch.zeros(N, N // 2 + 1, device=DEV, dtype=torch.float64); Sd = S.clone(); hi = torch.zeros(g.nk, device=DEV); lo = hi + 1e30; nS = 0
     for q, qp, qn in batches(D, TRAIN, 1, 256):
-        S += (q.abs() ** 2).double().sum(0); Sd += ((q - qp).abs() ** 2).double().sum(0); cap = torch.maximum(cap, g.sel(q).abs().max(0).values); nS += len(q)
+        S += (q.abs() ** 2).double().sum(0); Sd += ((q - qp).abs() ** 2).double().sum(0); hi = torch.maximum(hi, g.sel(q).abs().max(0).values); lo = torch.minimum(lo, g.sel(q).abs().min(0).values); nS += len(q)
+    cap = (lo, hi); jf = int(((g.kx == 2) & (g.kz == 2)).nonzero()[0, 0]); say(f"forced wavenumber (2,2): size between {float(lo[jf] / hi[jf]):.4f} and 1 of its largest value; the median wavenumber between {float((lo / hi).median()):.4f} and 1")
     S /= nS; Sd /= nS; out = {}; K = lambda x: max(16, x // 16) if dry else x
     say("local POD, 11 x 11 patches: share of the energy in the first 2, 5, 8, 12, 16, 24, 40 coefficients " + " ".join(f"{LocalPOD(S, 5, 60).share[i - 1]:.5f}" for i in (2, 5, 8, 12, 16, 24, 40)))
 
@@ -541,6 +547,14 @@ def main():
             for c in (1, 2, 4): sn = fitn(f"{nm}, noise {c}", Stage(mk(False), hist, None), noisy(base_src, sd, c)); keep = sn if c == 2 else (keep if c == 4 else None)
             s2 = fitn(f"{nm}, noise 2, pass 2", Stage(mk(True), hist, keep), noisy(base_src, sd, 2)); s3 = fitn(f"{nm}, noise 2, pass 3", Stage(mk(True), hist, s2), noisy(base_src, sd, 2))
             for i in (1, 2): s3 = fitn(f"{nm}, noise 2, pass 3, refit {i} on own 4-save forecasts", s3, own_forecasts(s3, D, cap, 4, 8))
+
+    if a.set == "carry2":                          # carried quantities, mirror observables, refits on own forecasts
+        al = (1, 0, -1)
+        for mir in (False, True):
+            nm = "carried, two saves" + (", mirror" if mir else ""); st = fitn(nm, Stage(Advected(True, False, ("extrap",), al), True, None, mirror=mir), base_src)
+            for s in range(2, 4): st = fitn(f"{nm}, pass {s}", Stage(Advected(True, True, ("est",), al, source(st)), True, st, mirror=mir), base_src)
+        for i in (1, 2, 3): st = fitn(f"{nm}, pass 3, refit {i} on own 4-save forecasts", st, own_forecasts(st, D, cap, 4, 8))
+        st = fitn(f"{nm}, pass 3, refit 4 on own 10-save forecasts", st, own_forecasts(st, D, cap, 10, 20))
 
     if a.set == "hybrid":                          # carried quantities plus local random features
         al = (1, 0, -1)

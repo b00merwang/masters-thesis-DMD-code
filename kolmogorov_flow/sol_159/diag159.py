@@ -38,7 +38,9 @@ def pw(W, b, x): return torch.einsum("oi,bixy->boxy", W, x) + b[None, :, None, N
 
 
 def fno_hidden(p, x):
-    n = x.shape[-1]; m = p["m"]; kk = torch.tensor(list(range(m)) + list(range(n - m, n)), device=DEV); x = pw(p["Wl"], p["bl"], x); full = 2 * m == n
+    n = x.shape[-1]; m = p["m"]
+    if "pos" in p: x = torch.cat([x, p["pos"].expand(x.shape[0], -1, -1, -1)], 1)
+    kk = torch.tensor(list(range(m)) + list(range(n - m, n)), device=DEV); x = pw(p["Wl"], p["bl"], x); full = 2 * m == n
     for l in range(1, p["depth"] + 1):
         A = torch.fft.fft2(x); A = A if full else A[:, :, kk[:, None], kk[None]]; Y = torch.einsum("bixy,oixy->boxy", A, p[f"S{l}"])
         if not full: Z = torch.zeros(x.shape[0], Y.shape[1], n, n, dtype=Y.dtype, device=DEV); Z = Z.index_put((torch.arange(Z.shape[0], device=DEV)[:, None, None, None], torch.arange(Z.shape[1], device=DEV)[None, :, None, None], kk[None, None, :, None], kk[None, None, None, :]), Y); Y = Z
@@ -124,8 +126,9 @@ def fno_dictionary(a, out, p, m, s, C):
     """EDMD whose dictionary is the FNO's last hidden layer (128 trained channels), K refitted by least squares per wavenumber"""
     D = P.load(a.data, P.TRAIN[:2] + P.VAL if a.dry else P.TRAIN + P.VAL, 300 if a.dry else 10 ** 9); D.update(P.load(a.check, P.CHECK, 400 if a.dry else 10 ** 9))
     if a.dry: P.TRAIN[:] = P.TRAIN[:2]
-    cap = torch.zeros(g.nk, device=DEV)
-    for q, _, _ in P.batches(D, P.TRAIN, 5, 256): cap = torch.maximum(cap, g.sel(q).abs().max(0).values)
+    hi = torch.zeros(g.nk, device=DEV); lo = hi + 1e30
+    for q, _, _ in P.batches(D, P.TRAIN, 5, 256): hi = torch.maximum(hi, g.sel(q).abs().max(0).values); lo = torch.minimum(lo, g.sel(q).abs().min(0).values)
+    cap = (lo, hi)
 
     class Hid:
         n = 128
@@ -134,20 +137,22 @@ def fno_dictionary(a, out, p, m, s, C):
 
 
 # ------------------------------------------------------------------ part 2: FNO with one ingredient removed
-def fno_init(m, w, depth, proj, seed):
-    ge = torch.Generator().manual_seed(seed); r = lambda *z: torch.randn(*z, generator=ge); p = dict(Wl=r(w, 2) / math.sqrt(2), bl=torch.zeros(w), W1=r(proj, w) / math.sqrt(w), b1=torch.zeros(proj), W2=r(2, proj) / math.sqrt(proj) * 0.1, b2=torch.zeros(2))
+def fno_init(m, w, depth, proj, seed, cin=2):
+    ge = torch.Generator().manual_seed(seed); r = lambda *z: torch.randn(*z, generator=ge); p = dict(Wl=r(w, cin) / math.sqrt(cin), bl=torch.zeros(w), W1=r(proj, w) / math.sqrt(w), b1=torch.zeros(proj), W2=r(2, proj) / math.sqrt(proj) * 0.1, b2=torch.zeros(2))
     for l in range(1, depth + 1): p[f"S{l}"] = torch.complex(r(w, w, 2 * m, 2 * m), r(w, w, 2 * m, 2 * m)) / w ** 2; p[f"Wp{l}"] = r(w, w) / math.sqrt(w); p[f"bp{l}"] = torch.zeros(w)
     return {k: v.to(DEV).requires_grad_() for k, v in p.items()}
 
 
-def ablate(a, out):
+def ablate(a, out, extra=False):
     C = Check(a.check, 400 if a.dry else 10 ** 9); m, s = stats(f"{R}/long_157b/prep_157b.mat", a.data); X = {}
     with h5py.File(a.data, "r") as f:
         for r in ([1, 15] if a.dry else P.TRAIN + P.VAL):
             V = f[f"run_{r}/V"]; n = 300 if a.dry else V.shape[0]; X[r] = torch.cat([((band(torch.from_numpy(V[i:min(i + 500, n)]).to(DEV), 64) - m) / s) for i in range(0, n, 500)])
     say("training runs read"); idx = [(r, t) for r in X for t in range(len(X[r]) - 4)]; runs = list(X)
-    for lab, depth, roll in (("4 layers, 4-step loss (as trained)", 4, 4), ("4 layers, 1-step loss", 4, 1), ("2 layers, 4-step loss", 2, 4), ("1 layer, 4-step loss", 1, 4), ("1 layer, 1-step loss", 1, 1)):
-        p = fno_init(32, 64, depth, 128, 1); M = dict(depth=depth, m=32); par = list(p.values()); opt = torch.optim.Adam(par, lr=1e-3); nIt = 30 if a.dry else round(4 * len(idx) / 16); rng = np.random.default_rng(1001); w = max(1, round(0.3 * nIt)); t0 = time.time()
+    o = torch.arange(64, device=DEV) * 2 * math.pi / 64; c0, c1 = torch.meshgrid(o, o, indexing="ij"); pos = torch.stack([c1.cos(), c1.sin(), c0.cos(), c0.sin()])[None]      # where on the periodic domain
+    todo = (("4 layers, 4-step loss, with position inputs", 4, 4),) if extra else (("4 layers, 4-step loss (as trained)", 4, 4), ("4 layers, 1-step loss", 4, 1), ("2 layers, 4-step loss", 2, 4), ("1 layer, 4-step loss", 1, 4), ("1 layer, 1-step loss", 1, 1))
+    for lab, depth, roll in todo:
+        p = fno_init(32, 64, depth, 128, 1, 6 if extra else 2); M = dict(depth=depth, m=32, **(dict(pos=pos) if extra else {})); par = list(p.values()); opt = torch.optim.Adam(par, lr=1e-3); nIt = 30 if a.dry else round(4 * len(idx) / 16); rng = np.random.default_rng(1001); w = max(1, round(0.3 * nIt)); t0 = time.time()
         for it in range(1, nIt + 1):
             lr = 1e-3 * (0.04 + 0.96 * it / w) if it <= w else max(1e-3 * 0.5 * (1 + math.cos(math.pi * (it - w) / max(1, nIt - w))), 1e-6)
             for gr in opt.param_groups: gr["lr"] = lr
@@ -190,4 +195,4 @@ def unet(a, out, direct):
 
 if __name__ == "__main__":
     q = argparse.ArgumentParser(); q.add_argument("--part", required=True); q.add_argument("--out", required=True); q.add_argument("--dry", action="store_true"); q.add_argument("--data", default="kf128_trainval.h5"); q.add_argument("--check", required=True); q.add_argument("--diff", default="."); a = q.parse_args(); o = {}
-    dict(nets=nets, ablate=ablate, unet_direct=lambda a, o: unet(a, o, True), unet_noise=lambda a, o: unet(a, o, False))[a.part](a, o); say("DIAG159 DONE", a.part)
+    dict(nets=nets, ablate=ablate, ablate_pos=lambda a, o: ablate(a, o, True), unet_direct=lambda a, o: unet(a, o, True), unet_noise=lambda a, o: unet(a, o, False))[a.part](a, o); say("DIAG159 DONE", a.part)
