@@ -3,10 +3,10 @@
 % checks them. Stages (C157_MODE): 'export' reads sealed runs 35 and 36 once (rank-4000 POD coordinates, the FNO's
 % 64 x 64 band, field energies, the true vorticity at the figure origins) and writes the diffusion model's test file
 % (128 x 128, as Code 156's export); 'forecast' forecasts every MATLAB model from the same origins (one GPU for the
-% FNO), times one 20-save forecast of each and makes the free runs; 'score' adds the diffusion forecasts
+% two FNOs), times one 20-save forecast of each and makes the free runs; 'score' adds the diffusion forecasts
 % (forecast157.py, one job per network and run), scores every model on the full field, makes the decisions and saves
 % everything the figures need, so runs 35-36 are never read again.
-% Dry run (C157_DRY=1): the dry-run models of Codes 157a-c, runs 8 and 9 (600 saves) as stand-ins for the test runs,
+% Dry run (C157_DRY=1): the dry-run models of Codes 157a-c and f, runs 8 and 9 (600 saves) as stand-ins for the test runs,
 % and persistence on the 128 x 128 grid standing in for the diffusion forecasts (written and read as forecast157.py's
 % files are).
 clear; clc;
@@ -14,7 +14,7 @@ root = fullfile(userpath,'drive_mirror'); addpath(fullfile(userpath,'masters-the
 DRY = strcmp(getenv('C157_DRY'),'1'); MODE = getenv('C157_MODE'); dc = diablo_config('case1'); dop = diablo_operators(dc);
 sfx = ''; if DRY, sfx = '_dry'; end
 out = fullfile(root,['long_157' sfx]); if ~isfolder(out), mkdir(out); end
-dA = fullfile(root,['long_157a' sfx]); dB = fullfile(root,['long_157b' sfx]); dC = fullfile(root,['long_157c' sfx]);
+dA = fullfile(root,['long_157a' sfx]); dB = fullfile(root,['long_157b' sfx]); dC = fullfile(root,['long_157c' sfx]); dF = fullfile(root,['long_157f' sfx]);
 sd = '/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_diffusion'; % the diffusion model's folder on Sol
 TRN = [1 2 10 11 12 13 14 15]; TE = [35 36]; maxTe = Inf; H = 40; nfr = 2000; nff = 200; k = 256; batch = 50; T0 = tic;
 if DRY, TE = [8 9]; maxTe = 600; nfr = 200; nff = 50; end
@@ -51,7 +51,7 @@ case 'export'
 %% ---------------------------------------------------------------- stage 2: forecasts of every MATLAB model
 case 'forecast'
     checkFrozen(ff,DRY); S = load(tdf); org = cell(1,36); for i = TE, org{i} = orgOf(size(S.X{i},2)); end
-    F = struct('edmd',{cell(1,36)},'twoscale',{cell(1,36)},'esn',{cell(1,36)},'fno',{cell(1,36)});
+    F = struct('edmd',{cell(1,36)},'twoscale',{cell(1,36)},'esn',{cell(1,36)},'fno',{cell(1,36)},'fno128',{cell(1,36)});
     % random-feature EDMD (seed mean) and the two-scale model (its modes 201-1000 from the small-scale model)
     A = load(fullfile(dA,'models_157a.mat')); ch = A.ch; chS = A.chS; r = A.r; nA = numel(A.seeds);
     rfs = cell(1,nA); for q = 1:nA, rfs{q} = rfMakeT(ch.type,ch.scale,ch.N,r,A.pre,A.seeds(q)); end
@@ -81,20 +81,30 @@ case 'forecast'
         Vn{i} = (S.V64{i}-Pf.vm)./Pf.vs; Y = 0; for q = 1:nF, Y = Y+fnoFore(Mf{q},Vn{i}(:,:,:,org{i}),H,cfg)/nF; end
         F.fno{i} = single(double(Y).*double(Pf.vs)+double(Pf.vm)); fprintf('FNO forecasts of run %d (%.0f s)\n',i,toc(T0));
     end
+    % FNO on the diffusion model's 128 x 128 grid (Code 157f)
+    Bg = load(fullfile(dF,'choices_157f.mat'),'ch'); chG = Bg.ch; Pg = load(fullfile(dF,'prep_157f.mat'),'vm','vs'); nG = numel(chG.files); Mg = cell(1,nG); for q = 1:nG, Sq = load(chG.files{q},'v'); Mg{q} = Sq.v.M; end; clear Sq
+    Vg = cell(1,36);
+    for i = TE
+        V5 = h5read(tf5,sprintf('/run_%d/V',i)); assert(size(V5,4) == size(S.X{i},2),'the 128 x 128 test file has a different number of saves (run %d)',i); Vg{i} = (V5-Pg.vm)./Pg.vs; clear V5
+        Y = 0; for q = 1:nG, Y = Y+fnoFore(Mg{q},Vg{i}(:,:,:,org{i}),H,cfg)/nG; end
+        F.fno128{i} = single(double(Y).*double(Pg.vs)+double(Pg.vm)); fprintf('FNO (128 x 128) forecasts of run %d (%.0f s)\n',i,toc(T0));
+    end
     % forecast time: one 20-save forecast from one origin, median over 20 origins of the first test run (FNO on the CPU
     % at 5 of them); every model on this node, all seeds included
-    i = TE(1); oo = org{i}(round(linspace(1,numel(org{i}),20))); t = nan(20,5); cfgC = struct('gpu',false);
+    i = TE(1); oo = org{i}(round(linspace(1,numel(org{i}),20))); t = nan(20,7); cfgC = struct('gpu',false);
     U = (S.X{i}(A.selC,:)-A.m1)./A.s1; Ub = (S.X{i}(A.selB,:)-A.mL)./A.sL;
-    fnoFore(Mf{1},Vn{i}(:,:,:,oo(1)),2,cfg);
+    fnoFore(Mf{1},Vn{i}(:,:,:,oo(1)),2,cfg); fnoFore(Mg{1},Vg{i}(:,:,:,oo(1)),2,cfg);
     for j = 1:20
         o = oo(j); tic; y = 0; for q = 1:nA, y = y+rfFore(A.Ks{q},rfs{q},U(:,o),20,A.st)/nA; end; t(j,1) = toc;
         tic; yl = ((A.m1(A.big)+A.s1(A.big).*y(A.big,:,:))-A.mL)./A.sL; smallFore(A.Ksm,U(A.small,:),Ub,yl,o,20,chS.d,A.phi); t(j,2) = t(j,1)+toc;
         tic; for q = 1:nC, esnFore(Cr.Ks{q},Es{q},Ur{i},o,20,Cr.st,Cr.wu); end; t(j,3) = toc;
         tic; for q = 1:nF, fnoFore(Mf{q},Vn{i}(:,:,:,o),20,cfg); end; t(j,4) = toc;
         if j <= 5, tic; for q = 1:nF, fnoFore(Mf{q},Vn{i}(:,:,:,o),20,cfgC); end; t(j,5) = toc; end
+        tic; for q = 1:nG, fnoFore(Mg{q},Vg{i}(:,:,:,o),20,cfg); end; t(j,6) = toc;
+        if j <= 5, tic; for q = 1:nG, fnoFore(Mg{q},Vg{i}(:,:,:,o),20,cfgC); end; t(j,7) = toc; end
     end
-    tp = struct('edmd',median(t(:,1)),'twoscale',median(t(:,2)),'esn',median(t(:,3)),'fno_gpu',median(t(:,4)),'fno_cpu',median(t(1:5,5)),'cores',maxNumCompThreads);
-    fprintf('one 20-save forecast (all seeds): EDMD %.2f s, two-scale %.2f s, reservoir %.2f s, FNO %.2f s on the GPU and %.2f s on %d CPU cores\n',tp.edmd,tp.twoscale,tp.esn,tp.fno_gpu,tp.fno_cpu,tp.cores);
+    tp = struct('edmd',median(t(:,1)),'twoscale',median(t(:,2)),'esn',median(t(:,3)),'fno_gpu',median(t(:,4)),'fno_cpu',median(t(1:5,5)),'fno128_gpu',median(t(:,6)),'fno128_cpu',median(t(1:5,7)),'cores',maxNumCompThreads);
+    fprintf('one 20-save forecast (all seeds): EDMD %.2f s, two-scale %.2f s, reservoir %.2f s, FNO %.2f s on the GPU and %.2f s on %d CPU cores\n',tp.edmd,tp.twoscale,tp.esn,tp.fno_gpu,tp.fno_cpu,tp.cores); fprintf('FNO at 128 x 128: %.2f s on the GPU, %.2f s on the CPU cores\n',tp.fno128_gpu,tp.fno128_cpu);
     % free runs of nfr saves from the first origin of the first test run (seed 1 of each model; the two-scale small part
     % with its closure noise, as in Code 153)
     o = org{i}(1); FR = struct('origin',o,'run',i);
@@ -103,6 +113,7 @@ case 'forecast'
     Sfr = smallRun(A.Ksm,U(A.small,o-chS.d+1:o),Ufr,chS.d,A.phi,Ch); T2 = FR.edmd; T2(A.small,:) = A.m1(A.small)+A.s1(A.small).*Sfr(:,2:end); FR.twoscale = T2;
     FR.esn = Cr.m1+Cr.s1.*esnFreeRun(Cr.Ks{1},Es{1},Ur{i}(:,o-Cr.wu:o),nfr,Cr.st);
     FR.fno = single(double(squeeze(fnoFore(Mf{1},Vn{i}(:,:,:,o),nfr,cfg))).*double(Pf.vs)+double(Pf.vm));
+    FR.fno128 = single(double(squeeze(fnoFore(Mg{1},Vg{i}(:,:,:,o),nfr,cfg))).*double(Pg.vs)+double(Pg.vm));
     fprintf('free runs of %d saves made (%.0f s)\n',nfr,toc(T0));
     save(fullfile(out,'forecasts_157.mat'),'F','org','tp','FR','-v7.3'); fprintf('Code 157e forecasts saved (%.0f s)\n',toc(T0));
 %% ---------------------------------------------------------------- stage 3: scores, decisions, figure data
@@ -111,7 +122,7 @@ case 'score'
     Mc = matfile(fullfile(dA,'coords_157a.mat')); bases = Mc.bases; sel = Mc.sel; rkAll = Mc.rkAll; bt = bases{end}; Xtr = Mc.X;
     A = load(fullfile(dA,'models_157a.mat'),'selC'); s200 = sel{rkAll == 200}; s1000 = sel{rkAll == 1000};
     mClim = mean(cell2mat(Xtr(TRN)),2);
-    mn = ["EDMD","two-scale","FNO","reservoir","diffusion","persistence","climatology"]; nm = numel(mn);
+    mn = ["EDMD","two-scale","FNO-64","reservoir","diffusion","FNO-128","persistence","climatology"]; nm = numel(mn);
     % diffusion: the mean of the 5 networks' 16-member means (= the mean over all 80 members)
     if DRY, nD = 2; Dd = struct('models',{{'dry stand-in: persistence'}}); else, Dd = jsondecode(fileread(fullfile(sd,'choice157d.json'))); nD = numel(Dd.models); end
     V5 = cell(1,36); for i = TE, V5{i} = h5read(tf5,sprintf('/run_%d/V',i)); end
@@ -135,12 +146,15 @@ case 'score'
             P{1} = zeros(bt.r,H); P{1}(A.selC,:) = F.edmd{i}(:,:,j);
             P{2} = zeros(bt.r,H); P{2}(A.selC,:) = F.twoscale{i}(:,:,j);
             P{4} = zeros(bt.r,H); P{4}(s1000,:) = F.esn{i}(:,:,j);
-            P{6} = repmat(S.X{i}(:,o),1,H); P{7} = repmat(mClim,1,H);
-            for a = [1 2 4 6 7], E{i}(:,j,a) = sum((P{a}-T).^2,1)'+pe; EB{i}(:,j,a) = sum((P{a}(s200,:)-T(s200,:)).^2,1)'; end
+            P{7} = repmat(S.X{i}(:,o),1,H); P{8} = repmat(mClim,1,H);
+            for a = [1 2 4 7 8], E{i}(:,j,a) = sum((P{a}-T).^2,1)'+pe; EB{i}(:,j,a) = sum((P{a}(s200,:)-T(s200,:)).^2,1)'; end
             Fv = double(squeeze(F.fno{i}(:,:,:,j,:))); Tv = double(S.V64{i}(:,:,:,o+(1:H)));
             E{i}(:,j,3) = s64*squeeze(sum((Fv-Tv).^2,[1 2 3]))+fe{i}(:,j)-s64*squeeze(sum(Tv.^2,[1 2 3])); Fp = projectQ(upsample(Fv,k),bt); EB{i}(:,j,3) = sum((Fp(s200,:)-T(s200,:)).^2,1)';
-            Fw = Fd{i}(:,:,:,:,j); Tw = double(V5{i}(:,:,:,o+(1:H)));
-            E{i}(:,j,5) = s128*squeeze(sum((Fw-Tw).^2,[1 2 3]))+fe{i}(:,j)-s128*squeeze(sum(Tw.^2,[1 2 3])); Fp = projectQ(upsample(Fw,k),bt); EB{i}(:,j,5) = sum((Fp(s200,:)-T(s200,:)).^2,1)';
+            Tw = double(V5{i}(:,:,:,o+(1:H)));
+            for a = [5 6]
+                if a == 5, Fw = Fd{i}(:,:,:,:,j); else, Fw = double(squeeze(F.fno128{i}(:,:,:,j,:))); end
+                E{i}(:,j,a) = s128*squeeze(sum((Fw-Tw).^2,[1 2 3]))+fe{i}(:,j)-s128*squeeze(sum(Tw.^2,[1 2 3])); Fp = projectQ(upsample(Fw,k),bt); EB{i}(:,j,a) = sum((Fp(s200,:)-T(s200,:)).^2,1)';
+            end
         end
         fprintf('test run %d scored (%d origins) (%.0f s)\n',i,no,toc(T0));
     end
@@ -160,11 +174,11 @@ case 'score'
     end
     % decisions on Q20 (the 1% three-way rule): every model against the two-scale model, the neural models against each other
     D = struct(); ref = 2; q20 = Q.Q20; fprintf('\nDecisions (Q20; relative difference of the mean, [95%% block-bootstrap interval]):\n');
-    for a = [1 3 4 5 6 7]
+    for a = [1 3 4 5 6 7 8]
         g = bootGainRuns(q20(a,:),q20(ref,:),runOf); D.(matlab.lang.makeValidName(mn(a)+"_vs_twoscale")) = g;
         fprintf('  %s vs two-scale: %+.1f%% [%+.1f, %+.1f] -> %s\n',mn(a),100*g,three(g,mn(a)+" better","two-scale better"));
     end
-    for p = [3 5; 3 4; 5 4]'
+    for p = [6 5; 6 3; 3 5; 6 4; 3 4; 5 4]'
         a = p(1); b = p(2); g = bootGainRuns(q20(a,:),q20(b,:),runOf); D.(matlab.lang.makeValidName(mn(a)+"_vs_"+mn(b))) = g;
         fprintf('  %s vs %s: %+.1f%% [%+.1f, %+.1f] -> %s\n',mn(a),mn(b),100*g,three(g,mn(a)+" better",mn(b)+" better"));
     end
@@ -242,7 +256,7 @@ E = accumarray(kr(:)+1,reshape(mean(A,3),[],1),[ng/2+1 1]);
 end
 function [spec,kb] = spectra(S,F,Fd,org,TE,selC,s1000,bt,k)
 % energy spectra of the truth (rank-4000 coordinates) and of every forecast at leads 1, 5, 20 and 40, over all origins
-hs = [1 5 20 40]; kb = (0:k/2)'; spec = struct('leads',hs,'models',["truth","EDMD","two-scale","FNO","reservoir","diffusion"],'E',zeros(k/2+1,numel(hs),6)); no = 0;
+hs = [1 5 20 40]; kb = (0:k/2)'; spec = struct('leads',hs,'models',["truth","EDMD","two-scale","FNO-64","reservoir","diffusion","FNO-128"],'E',zeros(k/2+1,numel(hs),7)); no = 0;
 for i = TE
     for j = 1:numel(org{i})
         o = org{i}(j); no = no+1;
@@ -251,6 +265,7 @@ for i = TE
             Qp = reconQ([Z Ze],bt); for c = 1:3, spec.E(:,a,c) = spec.E(:,a,c)+spec1(Qp(:,c),k); end; spec.E(:,a,5) = spec.E(:,a,5)+spec1(Qp(:,4),k);
             spec.E(:,a,4) = spec.E(:,a,4)+spec1(upsample(double(F.fno{i}(:,:,:,j,h)),k),k);
             spec.E(:,a,6) = spec.E(:,a,6)+spec1(upsample(Fd{i}(:,:,:,h,j),k),k);
+            spec.E(:,a,7) = spec.E(:,a,7)+spec1(upsample(double(F.fno128{i}(:,:,:,j,h)),k),k);
         end
     end
 end
@@ -264,7 +279,7 @@ s800 = setdiff(s1000,s200,'stable'); Xt = Xtr(TRN);
 EtrL = mean(cell2mat(cellfun(@(x) sum(x(s200,:).^2,1),Xt,'UniformOutput',false))); EtrS = mean(cell2mat(cellfun(@(x) sum(x(s800,:).^2,1),Xt,'UniformOutput',false)));
 acT = [acMean(cellfun(@(x) x(s800,:),Xt,'UniformOutput',false),1) acMean(cellfun(@(x) x(s800,:),Xt,'UniformOutput',false),5)];
 Z = struct(); Z.edmd = embed(FR.edmd,selC,bt.r); Z.twoscale = embed(FR.twoscale,selC,bt.r); Z.esn = embed(FR.esn,s1000,bt.r);
-G = struct('fno',FR.fno); if ~isempty(frD), G.diffusion = frD; end
+G = struct('fno',FR.fno,'fno128',FR.fno128); if ~isempty(frD), G.diffusion = frD; end
 for f = fieldnames(G)', Z.(f{1}) = projectQ(upsample(double(G.(f{1})),k),bt); end
 frs = struct('EtrL',EtrL,'EtrS',EtrS,'acTrain',acT,'start_run',FR.run,'start_origin',FR.origin);
 for f = fieldnames(Z)'
@@ -295,6 +310,7 @@ for i = TE
         W.twoscale = cat(3,W0,single(vortFromQ(reconQ(embed(F.twoscale{i}(:,:,j),selC,bt.r),bt),k)));
         W.esn = cat(3,W0,single(vortFromQ(reconQ(embed(F.esn{i}(:,:,j),s1000,bt.r),bt),k)));
         W.fno = cat(3,W0,single(vortFromQ(upsample(double(squeeze(F.fno{i}(:,:,:,j,:))),k),k)));
+        W.fno128 = cat(3,W0,single(vortFromQ(upsample(double(squeeze(F.fno128{i}(:,:,:,j,:))),k),k)));
         W.diffusion = cat(3,W0,single(vortFromQ(upsample(Fd{i}(:,:,:,:,j),k),k)));
         W.members = ''; if ~DRY, W.members = fullfile(td(1,i),sprintf('members_origin%d.npy',o)); assert(isfile(W.members),'missing %s',W.members); end
         fig.(sprintf('run%d_origin%d',i,o)) = W;
@@ -370,7 +386,8 @@ k = 256; n = size(Q,2); F = fft2(reshape(Q,k,k,2,n)); h = ng/2-1; keep = [1:h+1,
 G = zeros(ng,ng,2,n); kk = [1:h+1, ng-h+1:ng]; G(kk,kk,:,:) = F(keep,keep,:,:); V = real(ifft2(G))*(ng/k)^2;
 end
 function Y = fnoFore(M,X0,H,cfg)
-P = structfun(@(x) onDev(x,cfg),rmfield(M,{'m','depth'}),'UniformOutput',false); B = size(X0,4); Y = zeros(size(X0,1),size(X0,2),2,B,H,'single'); x = double(X0); ch = 64;
+P = structfun(@(x) onDev(x,cfg),rmfield(M,{'m','depth'}),'UniformOutput',false); B = size(X0,4); Y = zeros(size(X0,1),size(X0,2),2,B,H,'single'); x = double(X0); ch = max(1,round(64*64^2/(size(X0,1)*size(X0,2)))); % 64 origins at a time at 64 x 64, 16 at 128 x 128
+
 for f = 1:ch:B
     c = f:min(f+ch-1,B); xx = onDev(x(:,:,:,c),cfg);
     for h = 1:H, xx = fnoStep(P,xx,M.m,M.depth); Y(:,:,:,c,h) = gather(single(xx)); end
