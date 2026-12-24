@@ -30,6 +30,7 @@ SAVE_TIME = 0.2                                # time between two saves
 LEADS = 40                                     # saves per forecast
 TRAIN = [1, 2, 10, 11, 12, 13, 14, 15]         # training runs of every Code 157 model
 RIDGE_RUN = 15                                 # the training run on which ridges are picked (after a fit on the other seven)
+HOLDOUT = [8, 9]                               # hold-out runs of every Code 157 model: choices only
 RIDGES = [10.0 ** e for e in range(-8, 1)]     # relative to an observable's mean square
 RIDGE_LINEAR = 1e-7                            # fixed ridge of the state, constant and mirror-state columns
 CARRIED = (1, 0, -1)                           # |k|^p q for p = 1 (vorticity), 0 (velocity-sized), -1 (stream function)
