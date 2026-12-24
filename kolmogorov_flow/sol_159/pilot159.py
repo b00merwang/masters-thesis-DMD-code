@@ -241,7 +241,7 @@ class Stage:
         if s.mirror: lin = torch.cat([lin, lin[:, :s.ic].conj()], 1)
         s.nl = lin.shape[1]
         if s.feat is None: return lin
-        d = g.sel(hat(s.feat(f))) / N; return torch.cat([lin, d, d.conj()] if s.mirror else [lin, d], 1)
+        d = g.sel(hat(s.feat(f))) / N; return torch.cat([lin, d, d.conj()] if s.mirror is True else [lin, d], 1)      # mirror='linear': the linear part only
 
     def step(s, q, qp):
         return q + g.fill(torch.einsum("bnk,kn->bk", s.design(q, qp), s.a))
@@ -570,6 +570,11 @@ def main():
             for s in (1, 2):
                 feat = Join([Advected(True, s > 1, ("est",) if s > 1 else ("extrap",), al, source(st) if s > 1 else None), RandomFeatures(pods(R, 40, True, s > 1), K(n), sc, 1.0, 1)])
                 st = fitn(f"carried + {nm}, two saves, pass {s}", Stage(feat, True, st, mirror=mir), src)
+
+    if a.set == "generic":                         # no carried quantities: local features, K per wavenumber, noise removal, passes
+        for nm, n, R, sc, mir, c in (("512 tanh, mirror", 512, 5, 0.5, True, 2), ("512 tanh, linear mirror", 512, 5, 0.5, "linear", 2), ("512 tanh, linear mirror, patch radius 2", 512, 2, 0.5, "linear", 2), ("1024 tanh, linear mirror", 1024, 5, 0.5, "linear", 2), ("1024 tanh, linear mirror, noise 3", 1024, 5, 0.5, "linear", 3), ("2048 tanh, linear mirror", 2048, 5, 0.5, "linear", 2)):
+            s0 = Stage(RandomFeatures(pods(R, 40, False), K(min(n, 512)), sc, 1.0, 1), False, None, mirror="linear"); fit(s0, D, tag="   (noise level)", src=base_src); sd = s0.sd; st = None
+            for s in (1, 2): st = fitn(f"local {nm}, one save, pass {s}", Stage(RandomFeatures(pods(R, 40, False, s > 1), K(n), sc, 1.0, 1), False, st, mirror=mir), noisy(base_src, sd, c))
 
     if a.set == "fine":                            # the hybrid on whatever grid P159_N says (128 = the diffusion model's)
         al = (1, 0, -1); src = lambda runs: batches(D, runs, 2, 64 if N == 64 else 16); st = None
