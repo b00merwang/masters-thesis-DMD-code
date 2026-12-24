@@ -29,9 +29,9 @@ STALE = 900                                             # a worker without a sig
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
 KINDS = [(r"choose", 0, 45, False),
          (r"^kf157h_final", 0, 30, False),
-         (r"^kf157h_lr.*_200000_", 1, 60, True),
+         (r"^kf159_", 1, None, False),
+         (r"^kf157h_lr.*_200000_", 2, 60, True),
          (r"^kf157h_lr", 2, 60, True),
-         (r"^kf159_", 2, None, False),
          (r"^kf157[bfg]_m\d", 3, 60, True),
          (r"^kf157d_train", 4, 60, True),
          (r"^kf157c_final_1\d{5}_", 5, 540, False),
