@@ -277,6 +277,15 @@ def own_forecasts(st, D, cap, leads, stride, bs=64):
     return src
 
 
+def noisy(src, sd, c, seed=7):
+    """the same stream with noise added to the input states only: per wavenumber, c times the size of the model's own
+    one-save error sd; half of it is shared by the current and the previous save, as real forecast errors mostly are"""
+    def out(runs):
+        gen = torch.Generator(device=DEV).manual_seed(seed + (runs is VAL)); r = lambda n: g.fill(torch.view_as_complex(torch.randn(n, g.nk, 2, device=DEV, generator=gen)) * (c * sd / 2))
+        for q, qp, qn in src(runs): a, b = r(len(q)), r(len(q)); yield q + a + b, qp + a, qn
+    return out
+
+
 def clip(q, cap):
     s = g.sel(q); return g.fill(torch.nan_to_num(s * torch.clamp(cap / s.abs().clamp(min=1e-20), max=1.0)))
 
@@ -296,13 +305,13 @@ def fit(st, D, stride=2, bs=64, lams=LAMS, tag="", src=None):
     if st.kmode in ("spectral", "shrunk"):
         A = torch.stack([solve(G, c, d, l, nl, prior) for l in lams])
     del G
-    err, per, en = val_error(st, src, A)
+    st.n_val = 0; err, per, en = val_error(st, src, A)
     if st.kmode == "shared":
         b = int(err.sum(1).argmin()); st.a = A[b]; e1 = err[b]; pick = f"{lams[b]:.0e}"
     else:                                 # one ridge per ring of wavenumbers
         ring = torch.round(g.k).long(); E = torch.zeros(len(lams), int(ring.max()) + 1, dtype=torch.float64, device=DEV).index_add_(1, ring, err); bb = E.argmin(0)[ring]
         ix = torch.arange(g.nk, device=DEV); st.a = A[bb, ix]; e1 = err[bb, ix]; pick = "/".join(f"{lams[int(E[:, j].argmin())]:.0e}" for j in (1, 3, 5, 8, 12, 20))
-    ring = torch.round(g.k).long(); sh = lambda v: torch.zeros(int(ring.max()) + 1, dtype=torch.float64, device=DEV).index_add_(0, ring, v)
+    ring = torch.round(g.k).long(); sh = lambda v: torch.zeros(int(ring.max()) + 1, dtype=torch.float64, device=DEV).index_add_(0, ring, v); st.sd = torch.sqrt(sh(e1) / sh(torch.ones_like(e1)) / st.n_val)[ring].float()
     res = dict(tag=tag, n_dict=m, one_save_val=float(torch.sqrt(e1.sum() / en.sum())), persistence_val=float(torch.sqrt(per.sum() / en.sum())), ridge=pick, shell_val=torch.sqrt(sh(e1) / sh(en)).tolist(), shell_pers=torch.sqrt(sh(per) / sh(en)).tolist(), fit_s=time.time() - t0)
     say(f"{tag}: {m} observables per wavenumber, one-save error on run 15 {res['one_save_val']:.4f} (persistence {res['persistence_val']:.4f}), ridge {pick}, {tG:.0f}+{time.time() - t0 - tG:.0f} s")
     return st, res
@@ -313,7 +322,7 @@ def val_error(st, src, A):
     err = torch.zeros(A.shape[0], g.nk, dtype=torch.float64, device=DEV); per = torch.zeros(g.nk, dtype=torch.float64, device=DEV); en = torch.zeros(g.nk, dtype=torch.float64, device=DEV)
     for q, qp, qn in src(VAL):
         y = g.sel(qn - q); e = torch.einsum("bnk,lkn->lbk", st.design(q, qp), A) - y; a2 = torch.nan_to_num((e.abs() ** 2).double(), nan=1e12, posinf=1e12)
-        err += a2.sum(1); per += (y.abs() ** 2).double().sum(0); en += (g.sel(qn).abs() ** 2).double().sum(0)
+        st.n_val = getattr(st, "n_val", 0) + len(y); err += a2.sum(1); per += (y.abs() ** 2).double().sum(0); en += (g.sel(qn).abs() ** 2).double().sum(0)
     return err, per, en
 
 
@@ -520,6 +529,25 @@ def main():
         for s in range(2, 5): st, _ = go(f"three carried quantities + source, two saves, pass {s}", Advected(True, True, ("est",), al, source(st)), True, st)
         st, _ = go("three carried quantities, one save", Advected(False, False, ("now",), al), False)
         for s in range(2, 5): st, _ = go(f"three carried quantities + source, one save, pass {s}", Advected(False, True, ("est",), al, source(st)), False, st)
+
+    def base_src(runs): return batches(D, runs, 2, 64)
+
+    def fitn(name, st, src, prev_sd=None):
+        st, res = fit(st, D, tag=name, src=src); run_model(st, D, cap, res, out, name); res["diag"] = one_save_diag(st.step, D); save(out, a.out); return st
+
+    if a.set == "stable":                          # the diffusion ingredient: learn to remove noise shaped like the model's own errors
+        for nm, mk, hist in (("local tanh, 512 features, two saves", lambda pr: RandomFeatures(pods(5, 40, True, pr), K(512), 0.5, 1.0, 1), True), ("local tanh, 512 features, one save", lambda pr: RandomFeatures(pods(5, 40, False, pr), K(512), 0.5, 1.0, 1), False), ("products of 8, two saves", lambda pr: Products(pods(5, 8, True, pr)), True)):
+            s1 = fitn(nm, Stage(mk(False), hist, None), base_src); sd = s1.sd
+            for c in (1, 2, 4): sn = fitn(f"{nm}, noise {c}", Stage(mk(False), hist, None), noisy(base_src, sd, c)); keep = sn if c == 2 else (keep if c == 4 else None)
+            s2 = fitn(f"{nm}, noise 2, pass 2", Stage(mk(True), hist, keep), noisy(base_src, sd, 2)); s3 = fitn(f"{nm}, noise 2, pass 3", Stage(mk(True), hist, s2), noisy(base_src, sd, 2))
+            for i in (1, 2): s3 = fitn(f"{nm}, noise 2, pass 3, refit {i} on own 4-save forecasts", s3, own_forecasts(s3, D, cap, 4, 8))
+
+    if a.set == "hybrid":                          # carried quantities plus local random features
+        al = (1, 0, -1)
+        for nm, f1, f2 in (("carried + 256 local tanh", lambda: RandomFeatures(pods(5, 40, True), K(256), 0.5, 1.0, 1), lambda: RandomFeatures(pods(5, 40, True, True), K(256), 0.5, 1.0, 1)), ("carried + products of 8", lambda: Products(pods(5, 8, True)), lambda: Products(pods(5, 8, True, True)))):
+            st = fitn(f"{nm}, two saves", Stage(Join([Advected(True, False, ("extrap",), al), f1()]), True, None), base_src)
+            for s in (2, 3): st = fitn(f"{nm}, two saves, pass {s}", Stage(Join([Advected(True, True, ("est",), al, source(st)), f2()]), True, st), base_src)
+            for i in (1, 2): st = fitn(f"{nm}, two saves, pass 3, refit {i} on own 4-save forecasts", st, own_forecasts(st, D, cap, 4, 8))
 
     if a.set == "deeprandom":                      # passes with bounded random features instead of products
         sc, al = 0.25, 1.0; st = None
