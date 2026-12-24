@@ -495,9 +495,9 @@ def main():
 
     if a.set == "transport":                       # is the transport law itself visible in the data, by least squares?
         for pw in (-1, 0, 1, 2):
-            for r in (2, 8):
-                law, ex, dist = transport_law(D, LocalPOD(S, 5, r), pw, 100 if dry else 20); out[f"law {pw} {r}"] = dict(explained=ex, distance_from_velocity=dist); say(f"carried quantity |k|^{pw} q, {r} local coefficients: transport explains {ex:.4f} of its change; fitted carrying velocity differs from the velocity field by {dist:.4f}"); save(out, a.out)
-        law, _, _ = transport_law(D, LocalPOD(S, 5, 8), 1, 100 if dry else 20)
+            for r in (2, 5):                       # 3 x 3 patches: 2 coefficients are the local velocity, 5 add its slopes
+                law, ex, dist = transport_law(D, LocalPOD(S, 1, r), pw, 100 if dry else 20); out[f"law {pw} {r}"] = dict(explained=ex, distance_from_velocity=dist); say(f"carried quantity |k|^{pw} q, {r} local coefficients: transport explains {ex:.4f} of its change; fitted carrying velocity differs from the velocity field by {dist:.4f}"); save(out, a.out)
+        law, _, _ = transport_law(D, LocalPOD(S, 1, 2), 1, 100 if dry else 20)
         for pw in (0, 1): go(f"carried |k|^{pw} q, two saves", Advected(True, False, power=pw), True)
         st, _ = go("carried vorticity, fitted transport law, two saves", Advected(True, False, law=law), True); go("carried vorticity, fitted transport law, two saves, pass 2", Advected(True, True, law=law), True, st)
 
