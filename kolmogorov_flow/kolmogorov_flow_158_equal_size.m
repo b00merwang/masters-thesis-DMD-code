@@ -60,7 +60,7 @@ case 'test'
     if ~DRY, fid = fopen(flagF,'w'); fprintf(fid,'run 29 read by Code 158 at %s\n',char(datetime('now'))); fclose(fid); end
     nM = numel(S.ch)+1; Qv = struct(); R = cell(1,30);
     for i = TE
-        sv = stepsOf(root,i); if DRY, sv = sv(1:600); end; n = numel(sv); X = zeros(200,n); FE = zeros(1,n);
+        sv = stepsOf(root,i); if DRY, sv = sv(1:min(end,600)); end; n = numel(sv); X = zeros(200,n); FE = zeros(1,n);
         for f = 1:50:n, c = f:min(f+49,n); Q = readQ(root,i,sv(c),dop); FE(c) = sum(Q.^2,1); X(:,c) = projectQ(Q,b71); end
         U = (X-S.m)./S.s; org = 51:20:n-H; no = numel(org); E = zeros(H,no,nM); fe = zeros(H,no); Y = cell(1,nM);
         for a = 1:numel(S.ch), Y{a} = 0; for q = 1:numel(S.M{a}), Y{a} = Y{a}+foreRule(S.M{a}{q}.K,S.M{a}{q}.rf,U(:,org),H,S.ch(a).rule,S.st)/numel(S.M{a}); end, end
