@@ -7,11 +7,11 @@ sealed run is opened.
 
 State: q, one scalar per wavenumber with |q(k)|^2 = |u(k)|^2+|w(k)|^2 (velocity is divergence-free), 64 x 64 band.
 Usage: python pilot159.py --set main --out pilot159_main.json [--dry]"""
-import argparse, json, math, time
+import argparse, json, math, os, time
 import h5py, numpy as np, torch
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
-N, SC, H = 64, 16.0, 40           # grid, (256/64)^2 Parseval factor, longest lead
+N = int(os.environ.get("P159_N", 64)); SC, H = (256 / N) ** 2, 40      # grid (64, or 128 as the diffusion model), Parseval factor, longest lead
 TRAIN, VAL, CHECK = [1, 2, 10, 11, 12, 13, 14], [15], [3, 4]
 LAMS = [10.0 ** e for e in range(-8, 1)]
 T0 = time.time()
@@ -72,7 +72,7 @@ def load(path, runs, cap):
             for a in range(0, n, 500):
                 q[a:a + 500] = g.real(to_q(torch.from_numpy(V[a:min(a + 500, n)]).to(DEV)))
             fe = torch.tensor(fe[:n], device=DEV); D[r] = dict(q=q, FE=fe, tr=(fe - SC * (q.double() ** 2).sum((1, 2))).clamp(min=0))
-            say(f"run {r}: {n} saves, share of the energy outside the 64 band {float((D[r]['tr'] / fe).mean()):.2e}")
+            say(f"run {r}: {n} saves, share of the energy outside the {N} band {float((D[r]['tr'] / fe).mean()):.2e}")
     return D
 
 
@@ -144,41 +144,56 @@ def cubic_interp(F, Z, X):
     return out
 
 
-def upsample(q, M=256):                  # half-plane spectra (B, C, n, n/2+1) -> real fields on an M grid
+def upsample(q, M=4 * N):                # half-plane spectra (B, C, n, n/2+1) -> real fields on an M grid
     F = torch.zeros(*q.shape[:2], M, M // 2 + 1, dtype=q.dtype, device=DEV); h = N // 2
     F[:, :, :h, :h] = q[:, :, :h, :h]; F[:, :, M - h + 1:, :h] = q[:, :, h + 1:, :h]
     return torch.fft.irfft2(F, s=(M, M)) * (M / N) ** 2
 
 
 class Advected:
-    """Vorticity at the point each parcel came from, followed back over the save interval in the velocity the model has:
-    the current field alone, extrapolated with the previous save, or interpolated to the model's own first estimate."""
-    n = 2
+    """A carried quantity at the point each parcel came from, followed back over the save interval in the velocity the
+    model has. kinds: 'now' (the current field alone), 'extrap' (extrapolated with the previous save), 'est' (in between
+    the current field and the model's own first estimate, with the previous save if hist). power: the carried quantity is
+    |k|^power q, so 1 is vorticity. law: a fitted linear map from the state to the carrying velocity (default: the
+    velocity itself). half: also the value half way back."""
 
-    def __init__(s, hist, est, dt=0.2, sub=4):
-        s.hist, s.est, s.dt, s.sub = hist, est, dt, sub; o = torch.arange(N, device=DEV) * 2 * math.pi / N; s.Z, s.X = torch.meshgrid(o, o, indexing="ij")
+    def __init__(s, hist, est, kinds=None, power=1, law=None, dt=0.2, sub=4, half=True):
+        s.hist, s.est, s.dt, s.sub, s.power, s.law, s.half = hist, est, dt, sub, power, law, half; s.kinds = kinds or (("est",) if est else ("extrap",) if hist else ("now",)); s.n = len(s.kinds) * (2 if half else 1)
+        o = torch.arange(N, device=DEV) * 2 * math.pi / N; s.Z, s.X = torch.meshgrid(o, o, indexing="ij")
 
     def __call__(s, fields):
         q = fields[0]; k = 1; prev = est = None
         if s.hist: prev = q - fields[k]; k += 1
         if s.est: est = q + fields[k]
-        v = lambda p: upsample(torch.stack([g.su * p, g.sw * p], 1)); V0 = v(q); Vm = v(prev) if s.hist else None; Vp = v(est) if s.est else None
-        om = upsample((-g.K * q)[:, None])
-
-        def vel(tau, Z, X):              # velocity (u, w) at time t + tau*dt
-            if s.hist and s.est: F = V0 * (1 - tau ** 2) + Vm * (tau * (tau - 1) / 2) + Vp * (tau * (tau + 1) / 2)
-            elif s.est: F = V0 * (1 - tau) + Vp * tau
-            elif s.hist: F = V0 * (1 + tau) - Vm * tau
-            else: F = V0
-            u = cubic_interp(F, Z, X); return u[:, 1], u[:, 0]
-        Z = s.Z[None].expand(q.shape[0], -1, -1); X = s.X[None].expand_as(Z); h = s.dt / s.sub; out = []
-        for i in range(s.sub):
-            t1 = 1 - i / s.sub; dt = 1 / s.sub
-            a = vel(t1, Z, X); b = vel(t1 - dt / 2, Z - h / 2 * a[0], X - h / 2 * a[1]); c = vel(t1 - dt / 2, Z - h / 2 * b[0], X - h / 2 * b[1]); d = vel(t1 - dt, Z - h * c[0], X - h * c[1])
-            Z = Z - h / 6 * (a[0] + 2 * b[0] + 2 * c[0] + d[0]); X = X - h / 6 * (a[1] + 2 * b[1] + 2 * c[1] + d[1])
-            if i in (s.sub // 2 - 1, s.sub - 1): out.append(cubic_interp(om, Z, X))
-        F = -torch.fft.rfft2(torch.cat(out, 1)) * g.iK                  # back to the q variable
+        carry = s.law if s.law is not None else (lambda p: torch.stack([g.su * p, g.sw * p], 1)); v = lambda p: upsample(carry(p)); V0 = v(q); Vm = v(prev) if s.hist else None; Vp = v(est) if s.est else None
+        om = upsample((-g.K ** s.power * (g.K > 0) * q)[:, None]); out = []
+        for kind in s.kinds:
+            def vel(tau, Z, X):          # velocity (w, u) at time t + tau*dt
+                if kind == "est" and s.hist: F = V0 * (1 - tau ** 2) + Vm * (tau * (tau - 1) / 2) + Vp * (tau * (tau + 1) / 2)
+                elif kind == "est": F = V0 * (1 - tau) + Vp * tau
+                elif kind == "extrap": F = V0 * (1 + tau) - Vm * tau
+                else: F = V0
+                u = cubic_interp(F, Z, X); return u[:, 1], u[:, 0]
+            Z = s.Z[None].expand(q.shape[0], -1, -1); X = s.X[None].expand_as(Z); h = s.dt / s.sub; dt = 1 / s.sub
+            for i in range(s.sub):
+                t1 = 1 - i / s.sub; a = vel(t1, Z, X); b = vel(t1 - dt / 2, Z - h / 2 * a[0], X - h / 2 * a[1]); c = vel(t1 - dt / 2, Z - h / 2 * b[0], X - h / 2 * b[1]); d = vel(t1 - dt, Z - h * c[0], X - h * c[1])
+                Z = Z - h / 6 * (a[0] + 2 * b[0] + 2 * c[0] + d[0]); X = X - h / 6 * (a[1] + 2 * b[1] + 2 * c[1] + d[1])
+                if i == s.sub - 1 or (s.half and i == s.sub // 2 - 1): out.append(cubic_interp(om, Z, X))
+        F = -torch.fft.rfft2(torch.cat(out, 1)) * torch.where(g.K > 0, g.K.clamp(min=0.5) ** -float(s.power), torch.zeros_like(g.K))   # back to the q variable
         return g.real(F)
+
+
+def transport_law(D, pod, power, stride=20, bs=64):
+    """What carries |k|^power q? Least squares, pooled over every grid point and save of the training runs:
+    f(t+1) - f(t) = -(C a) . grad f, with a the local coefficients and f, a taken half way between the two saves.
+    Returns the map q^ -> (u, w) carrying velocity, the share of the change it explains, and its distance from the velocity."""
+    r = pod.r; G = torch.zeros(2 * r, 2 * r, dtype=torch.float64, device=DEV); c = torch.zeros(2 * r, dtype=torch.float64, device=DEV); yy = 0.0; w = -g.K ** power * (g.K > 0)
+    for q, qp, qn in batches(D, TRAIN, stride, bs):
+        m = (q + qn) / 2; a = pod.coef(m); fz, fx = g.real(1j * g.KZ * w * m), g.real(1j * g.KX * w * m); y = g.real(w * (qn - q)).double().flatten()
+        P = torch.cat([-a * fx[:, None], -a * fz[:, None]], 1).double().transpose(0, 1).flatten(1); G += P @ P.T; c += P @ y; yy += float((y ** 2).sum())
+    x = torch.linalg.solve(G + 1e-10 * torch.diag(torch.diagonal(G)), c); expl = float((2 * x @ c - x @ G @ x) / yy); C = (x.view(2, r) / torch.sqrt(pod.lam)[None].double()).to(torch.complex64) / 0.2
+    M = torch.einsum("cm,mzx->czx", C, pod.H); law = lambda p: M[None] * p[:, None]
+    q = hat(D[VAL[0]]["q"][::200]); v, u = g.real(law(q)), g.vel(q); return law, expl, float(torch.sqrt(((v - u) ** 2).sum() / (u ** 2).sum()))
 
 
 class Join:
@@ -475,6 +490,19 @@ def main():
             for s in range(1, 4):
                 st, res = fit(Stage(Products(pods(5, 8, True, s > 1)), True, st), D, stride=strd, tag=f"products of 8, two saves, pass {s}, every {strd} saves"); run_model(st, D, cap, res, out, res["tag"]); save(out, a.out)
             st, res = fit(Stage(Advected(True, False), True, None), D, stride=strd, tag=f"advected vorticity, two saves, every {strd} saves"); run_model(st, D, cap, res, out, res["tag"]); save(out, a.out)
+
+    if a.set == "transport":                       # is the transport law itself visible in the data, by least squares?
+        for pw in (-1, 0, 1, 2):
+            for r in (2, 8):
+                law, ex, dist = transport_law(D, LocalPOD(S, 5, r), pw, 100 if dry else 20); out[f"law {pw} {r}"] = dict(explained=ex, distance_from_velocity=dist); say(f"carried quantity |k|^{pw} q, {r} local coefficients: transport explains {ex:.4f} of its change; fitted carrying velocity differs from the velocity field by {dist:.4f}"); save(out, a.out)
+        law, _, _ = transport_law(D, LocalPOD(S, 5, 8), 1, 100 if dry else 20)
+        for pw in (0, 1): go(f"carried |k|^{pw} q, two saves", Advected(True, False, power=pw), True)
+        st, _ = go("carried vorticity, fitted transport law, two saves", Advected(True, False, law=law), True); go("carried vorticity, fitted transport law, two saves, pass 2", Advected(True, True, law=law), True, st)
+
+    if a.set == "carry":                           # vorticity carried along several estimates of the path
+        go("carried vorticity, one save", Advected(False, False), False); st, _ = go("carried vorticity, two saves, two paths", Advected(True, False, ("now", "extrap")), True)
+        for s in range(2, 5): st, _ = go(f"carried vorticity, two saves, two paths, pass {s}", Advected(True, True, ("extrap", "est")), True, st)
+        s1, _ = go("carried vorticity, one save, pass 2", Advected(False, True), False, go("carried vorticity, one save (again)", Advected(False, False), False, roll=False)[0]); go("carried vorticity, one save, pass 3", Advected(False, True), False, s1)
 
     if a.set == "deeprandom":                      # passes with bounded random features instead of products
         sc, al = 0.25, 1.0; st = None
