@@ -49,7 +49,7 @@ def fno_hidden(p, x):
     return F.gelu(pw(p["W1"], p["b1"], x))
 
 
-def fno_step(p, x): return x + pw(p["W2"], p["b2"], fno_hidden(p, x))
+def fno_step(p, x, prev=None): return x + pw(p["W2"], p["b2"], fno_hidden(p, x if prev is None else torch.cat([x, prev], 1)))
 
 
 def stats(f, data):
@@ -143,26 +143,26 @@ def fno_init(m, w, depth, proj, seed, cin=2):
     return {k: v.to(DEV).requires_grad_() for k, v in p.items()}
 
 
-def ablate(a, out, extra=False):
+def ablate(a, out, extra=None):
     C = Check(a.check, 400 if a.dry else 10 ** 9); m, s = stats(f"{R}/long_157b/prep_157b.mat", a.data); X = {}
     with h5py.File(a.data, "r") as f:
         for r in ([1, 15] if a.dry else P.TRAIN + P.VAL):
             V = f[f"run_{r}/V"]; n = 300 if a.dry else V.shape[0]; X[r] = torch.cat([((band(torch.from_numpy(V[i:min(i + 500, n)]).to(DEV), 64) - m) / s) for i in range(0, n, 500)])
     say("training runs read"); idx = [(r, t) for r in X for t in range(len(X[r]) - 4)]; runs = list(X)
     o = torch.arange(64, device=DEV) * 2 * math.pi / 64; c0, c1 = torch.meshgrid(o, o, indexing="ij"); pos = torch.stack([c1.cos(), c1.sin(), c0.cos(), c0.sin()])[None]      # where on the periodic domain
-    todo = (("4 layers, 4-step loss, with position inputs", 4, 4),) if extra else (("4 layers, 4-step loss (as trained)", 4, 4), ("4 layers, 1-step loss", 4, 1), ("2 layers, 4-step loss", 2, 4), ("1 layer, 4-step loss", 1, 4), ("1 layer, 1-step loss", 1, 1))
+    todo = (("4 layers, 4-step loss, with position inputs", 4, 4),) if extra == "pos" else (("4 layers, 4-step loss, two saves as input", 4, 4),) if extra == "two" else (("4 layers, 4-step loss (as trained)", 4, 4), ("4 layers, 1-step loss", 4, 1), ("2 layers, 4-step loss", 2, 4), ("1 layer, 4-step loss", 1, 4), ("1 layer, 1-step loss", 1, 1))
     for lab, depth, roll in todo:
-        p = fno_init(32, 64, depth, 128, 1, 6 if extra else 2); M = dict(depth=depth, m=32, **(dict(pos=pos) if extra else {})); par = list(p.values()); opt = torch.optim.Adam(par, lr=1e-3); nIt = 30 if a.dry else round(4 * len(idx) / 16); rng = np.random.default_rng(1001); w = max(1, round(0.3 * nIt)); t0 = time.time()
+        two = extra == "two"; p = fno_init(32, 64, depth, 128, 1, {"pos": 6, "two": 4}.get(extra, 2)); M = dict(depth=depth, m=32, **(dict(pos=pos) if extra == "pos" else {})); ix = [(r, t) for r, t in idx if t > 0 or not two]; par = list(p.values()); opt = torch.optim.Adam(par, lr=1e-3); nIt = 30 if a.dry else round(4 * len(idx) / 16); rng = np.random.default_rng(1001); w = max(1, round(0.3 * nIt)); t0 = time.time()
         for it in range(1, nIt + 1):
             lr = 1e-3 * (0.04 + 0.96 * it / w) if it <= w else max(1e-3 * 0.5 * (1 + math.cos(math.pi * (it - w) / max(1, nIt - w))), 1e-6)
             for gr in opt.param_groups: gr["lr"] = lr
-            j = [idx[i] for i in rng.integers(len(idx), size=16)]; x = torch.stack([X[r][t] for r, t in j]); loss = 0
+            j = [ix[i] for i in rng.integers(len(ix), size=16)]; x = torch.stack([X[r][t] for r, t in j]); xp = torch.stack([X[r][t - 1] for r, t in j]) if two else None; loss = 0
             for k in range(1, roll + 1):
-                x = fno_step({**p, **M}, x); T = torch.stack([X[r][t + k] for r, t in j]); loss = loss + (torch.sqrt(((x - T) ** 2).sum((1, 2, 3))) / (torch.sqrt((T ** 2).sum((1, 2, 3))) + 1e-6)).mean() / roll
+                x, xp = fno_step({**p, **M}, x, xp), x if two else None; T = torch.stack([X[r][t + k] for r, t in j]); loss = loss + (torch.sqrt(((x - T) ** 2).sum((1, 2, 3))) / (torch.sqrt((T ** 2).sum((1, 2, 3))) + 1e-6)).mean() / roll
             opt.zero_grad(set_to_none=True); loss.backward(); opt.step()
             if it % max(1, nIt // 4) == 0: say(f"   {lab}: iteration {it}/{nIt}, loss {float(loss):.4f}, {(time.time() - t0) / it:.3f} s each")
         with torch.no_grad():
-            step = lambda q, c: fno_step({**p, **M}, (c - m) / s) * s + m; report(out, f"FNO 64 x 64, 4 passes, {lab}", C.one(step, 64), C.roll(step, 64, every=100 if a.dry else 20), a.out)
+            step = lambda q, c: fno_step({**p, **M}, (c - m) / s, (q - m) / s if two else None) * s + m; report(out, f"FNO 64 x 64, 4 passes, {lab}", C.one(step, 64), C.roll(step, 64, every=100 if a.dry else 20), a.out)
 
 
 # ------------------------------------------------------------------ part 3: the same U-Net with and without noise removal
@@ -195,4 +195,4 @@ def unet(a, out, direct):
 
 if __name__ == "__main__":
     q = argparse.ArgumentParser(); q.add_argument("--part", required=True); q.add_argument("--out", required=True); q.add_argument("--dry", action="store_true"); q.add_argument("--data", default="kf128_trainval.h5"); q.add_argument("--check", required=True); q.add_argument("--diff", default="."); a = q.parse_args(); o = {}
-    dict(nets=nets, ablate=ablate, ablate_pos=lambda a, o: ablate(a, o, True), unet_direct=lambda a, o: unet(a, o, True), unet_noise=lambda a, o: unet(a, o, False))[a.part](a, o); say("DIAG159 DONE", a.part)
+    dict(nets=nets, ablate=ablate, ablate_pos=lambda a, o: ablate(a, o, "pos"), ablate_two=lambda a, o: ablate(a, o, "two"), unet_direct=lambda a, o: unet(a, o, True), unet_noise=lambda a, o: unet(a, o, False))[a.part](a, o); say("DIAG159 DONE", a.part)

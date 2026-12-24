@@ -8,7 +8,7 @@
 #SBATCH -t 0-04:00:00
 #SBATCH -o /scratch/bhwang10/k154/log_159p_%x_%j.out
 # Code 159 pilot. One or more sets per job: sbatch pilot159.sbatch "products refine" [--dry]
-# Sets: base random products refine advected refit data transport carry deeprandom (pilot159.py), nets ablate ablate_pos unet_direct unet_noise (diag159.py);
+# Sets: base random products refine advected refit data transport carry deeprandom (pilot159.py), nets ablate ablate_pos ablate_two unet_direct unet_noise (diag159.py);
 # a set name ending in @128 runs on the 128 x 128 grid. Without a GPU in the job the same code runs on the CPU.
 cd /scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_diffusion
 source env.sh
