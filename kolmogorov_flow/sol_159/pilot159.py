@@ -589,6 +589,16 @@ def main():
             s0 = Stage(RandomFeatures(pods(R, 40, False), K(min(n, 512)), sc, 1.0, 1), False, None, mirror="linear"); fit(s0, D, tag="   (noise level)", src=base_src); sd = s0.sd; st = None
             for s in (1, 2): st = fitn(f"local {nm}, one save, pass {s}", Stage(RandomFeatures(pods(R, 40, False, s > 1), K(n), sc, 1.0, 1), False, st, mirror=mir), noisy(base_src, sd, c))
 
+    if a.set == "top":                             # the best combination on this grid; at 64 also more products and refits
+        al = (1, 0, -1); src = base_src if N == 64 else (lambda runs: batches(D, runs, 2, 16))
+        for r in ((8,) if N > 64 else (8, 5, 12)):
+            st = None
+            for s in (1, 2, 3):
+                feat = Join([Advected(True, s > 1, ("est",) if s > 1 else ("extrap",), al, source(st) if s > 1 else None), Products(pods(5 * N // 64, r, True, s > 1))])
+                st = fitn(f"carried + products of {r}, mirror, {N} x {N}, two saves, pass {s}", Stage(feat, True, st, mirror=True), src)
+            if r == 8 and N == 64:
+                for i in (1, 2): st = fitn(f"carried + products of {r}, mirror, {N} x {N}, two saves, pass 3, refit {i} on own 4-save forecasts", st, own_forecasts(st, D, cap, 4, 8))
+
     if a.set == "nofit":                           # how far does the transport idea go by itself, with nothing fitted?
         class Bare:                                 # the vorticity carried along the path, three passes, no K, no damping, no forcing
             f1, f2 = Advected(True, False, ("extrap",), (1,), half=False), Advected(True, True, ("est",), (1,), half=False)
