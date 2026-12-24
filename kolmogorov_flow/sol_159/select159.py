@@ -18,6 +18,10 @@ LADDER = dict(features=[128, 256, 512, 1024, 2048, 4096, 8192, 16384], products=
               scale=[0.0625, 0.125, 0.25, 0.5, 1, 2, 4], noise=[0, 0.25, 0.5, 1, 2, 4, 8], history=[1, 2], grid=[64, 128])
 START = {"a": dict(features=1024, patch=2, scale=0.5, noise=1, history=1, grid=64), "b": dict(products=8, patch=5, noise=0, history=2, grid=128)}
 SEEDS = 5
+if os.environ.get("DRY") == "1":                                                # short ladders and small models for the dry run
+    LADDER = dict(features=[64, 128, 256], products=[2, 3, 5], patch=[1, 2, 3], scale=[0.25, 0.5, 1], noise=[0, 0.5, 1, 2], history=[1, 2], grid=[64, 128])
+    START = {"a": dict(features=128, patch=2, scale=0.5, noise=1, history=1, grid=64), "b": dict(products=3, patch=2, noise=0, history=2, grid=64)}
+    SEEDS = 2
 
 
 def name(kind, s):
