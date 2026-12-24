@@ -166,7 +166,7 @@ class Advected:
         if s.hist: prev = q - fields[k]; k += 1
         if s.est: est = q + fields[k]
         carry = s.law if s.law is not None else (lambda p: torch.stack([g.su * p, g.sw * p], 1)); v = lambda p: upsample(carry(p)); V0 = v(q); Vm = v(prev) if s.hist else None; Vp = v(est) if s.est else None
-        om = upsample((-g.K ** s.power * (g.K > 0) * q)[:, None]); out = []
+        om = upsample((-torch.where(g.K > 0, g.K.clamp(min=0.5) ** float(s.power), torch.zeros_like(g.K)) * q)[:, None]); out = []
         for kind in s.kinds:
             def vel(tau, Z, X):          # velocity (w, u) at time t + tau*dt
                 if kind == "est" and s.hist: F = V0 * (1 - tau ** 2) + Vm * (tau * (tau - 1) / 2) + Vp * (tau * (tau + 1) / 2)
@@ -183,15 +183,16 @@ class Advected:
         return g.real(F)
 
 
-def transport_law(D, pod, power, stride=20, bs=64):
+def transport_law(D, pod, power, stride=20, bs=64, kmax=5):
     """What carries |k|^power q? Least squares, pooled over every wavenumber and save of the training runs, in the energy
     norm: with f = |k|^power q, the change of q is -|k|^-power FFT[(C a) . grad f], a the local coefficients, f and a
-    taken half way between the two saves. Returns the map q^ -> (u, w) carrying velocity, the share of the change it
+    taken half way between the two saves. That short-time form holds only while |u| k dt is below about 1, so the fit
+    uses the wavenumbers up to kmax. Returns the map q^ -> (u, w) carrying velocity, the share of the change it
     explains, and its distance from the velocity field."""
-    r = pod.r; G = torch.zeros(2 * r, 2 * r, dtype=torch.float64, device=DEV); c = torch.zeros(2 * r, dtype=torch.float64, device=DEV); yy = 0.0; pos = g.K > 0; w = g.K ** power * pos; back = torch.where(pos, g.K.clamp(min=0.5) ** -float(power), torch.zeros_like(g.K))
+    r = pod.r; G = torch.zeros(2 * r, 2 * r, dtype=torch.float64, device=DEV); c = torch.zeros(2 * r, dtype=torch.float64, device=DEV); yy = 0.0; pos = g.K > 0; w = torch.where(pos, g.K.clamp(min=0.5) ** float(power), torch.zeros_like(g.K)); back = torch.where(pos, g.K.clamp(min=0.5) ** -float(power), torch.zeros_like(g.K)); low = g.k <= kmax
     for q, qp, qn in batches(D, TRAIN, stride, bs):
-        m = (q + qn) / 2; a = pod.coef(m); fz, fx = g.real(1j * g.KZ * w * m), g.real(1j * g.KX * w * m); y = g.sel(qn - q).to(torch.complex128)
-        P = g.sel(hat(torch.cat([-a * fx[:, None], -a * fz[:, None]], 1)) * back).to(torch.complex128); Pf = P.transpose(0, 1).flatten(1); yf = y.flatten()
+        m = (q + qn) / 2; a = pod.coef(m); fz, fx = g.real(1j * g.KZ * w * m), g.real(1j * g.KX * w * m); y = g.sel(qn - q)[:, low].to(torch.complex128)
+        P = g.sel(hat(torch.cat([-a * fx[:, None], -a * fz[:, None]], 1)) * back)[:, :, low].to(torch.complex128); Pf = P.transpose(0, 1).flatten(1); yf = y.flatten()
         G += (Pf.conj() @ Pf.T).real; c += (Pf.conj() @ yf).real; yy += float((yf.abs() ** 2).sum())
     x = torch.linalg.solve(G + 1e-10 * torch.diag(torch.diagonal(G)), c); expl = float((2 * x @ c - x @ G @ x) / yy); C = (x.view(2, r) / torch.sqrt(pod.lam)[None].double()).to(torch.complex64) / 0.2
     M = torch.einsum("cm,mzx->czx", C, pod.H); law = lambda p: M[None] * p[:, None]
