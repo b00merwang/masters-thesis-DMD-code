@@ -233,9 +233,27 @@ def solve(G, c, d, lam, nl, prior=None):
     return out
 
 
-def fit(st, D, stride=2, bs=64, lams=LAMS, tag=""):
-    t0 = time.time(); m = None
-    for q, qp, qn in batches(D, TRAIN, stride, bs):
+def own_forecasts(st, D, cap, leads, stride, bs=64):
+    """training states met on the model's own forecasts: from every start, the true state and the model's states 1 to
+    leads-1 saves later, each paired with the true next save (the closed-form counterpart of a multi-step loss)"""
+    def src(runs):
+        for r in runs:
+            Q = D[r]["q"]; t = torch.arange(1, Q.shape[0] - leads, stride, device=DEV)
+            for a in range(0, len(t), bs):
+                j = t[a:a + bs]; q, qp = hat(Q[j]), hat(Q[j - 1])
+                for h in range(leads):
+                    yield q, qp, hat(Q[j + h + 1])
+                    if h < leads - 1: q, qp = clip(st.step(q, qp), cap), q
+    return src
+
+
+def clip(q, cap):
+    s = g.sel(q); return g.fill(torch.nan_to_num(s * torch.clamp(cap / s.abs().clamp(min=1e-20), max=1.0)))
+
+
+def fit(st, D, stride=2, bs=64, lams=LAMS, tag="", src=None):
+    t0 = time.time(); m = None; src = src or (lambda runs: batches(D, runs, stride, bs))
+    for q, qp, qn in src(TRAIN):
         P = st.design(q, qp).permute(2, 0, 1); y = g.sel(qn - q).T[:, :, None]
         if m is None:
             m = P.shape[2]; G = torch.zeros(g.nk, m, m, dtype=torch.complex64, device=DEV); c = torch.zeros(g.nk, m, 1, dtype=torch.complex64, device=DEV); cnt = 0
@@ -244,11 +262,11 @@ def fit(st, D, stride=2, bs=64, lams=LAMS, tag=""):
     prior = None
     if st.kmode in ("shared", "shrunk"):
         A = shared(G, c, nl, lams)
-        if st.kmode == "shrunk": prior = A[int(val_error(st, D, A, stride, bs)[0].sum(1).argmin())]
+        if st.kmode == "shrunk": prior = A[int(val_error(st, src, A)[0].sum(1).argmin())]
     if st.kmode in ("spectral", "shrunk"):
         A = torch.stack([solve(G, c, d, l, nl, prior) for l in lams])
     del G
-    err, per, en = val_error(st, D, A, stride, bs)
+    err, per, en = val_error(st, src, A)
     if st.kmode == "shared":
         b = int(err.sum(1).argmin()); st.a = A[b]; e1 = err[b]; pick = f"{lams[b]:.0e}"
     else:                                 # one ridge per ring of wavenumbers
@@ -260,10 +278,10 @@ def fit(st, D, stride=2, bs=64, lams=LAMS, tag=""):
     return st, res
 
 
-def val_error(st, D, A, stride, bs, runs=VAL):
+def val_error(st, src, A):
     """one-save squared error per wavenumber on run 15 for every column of coefficients in A (L, nk, m)"""
     err = torch.zeros(A.shape[0], g.nk, dtype=torch.float64, device=DEV); per = torch.zeros(g.nk, dtype=torch.float64, device=DEV); en = torch.zeros(g.nk, dtype=torch.float64, device=DEV)
-    for q, qp, qn in batches(D, runs, stride, bs):
+    for q, qp, qn in src(VAL):
         y = g.sel(qn - q); e = torch.einsum("bnk,lkn->lbk", st.design(q, qp), A) - y; a2 = torch.nan_to_num((e.abs() ** 2).double(), nan=1e12, posinf=1e12)
         err += a2.sum(1); per += (y.abs() ** 2).double().sum(0); en += (g.sel(qn).abs() ** 2).double().sum(0)
     return err, per, en
@@ -296,7 +314,7 @@ def rollout(stepf, D, runs, cap, H=H, every=20, bs=64):
         for a in range(0, len(o), bs):
             j = o[a:a + bs]; q, qp = hat(Q[j]), hat(Q[j - 1]); E = torch.zeros(len(j), H, dtype=torch.float64, device=DEV)
             for h in range(H):
-                qn = stepf(q, qp); s = g.sel(qn); amp = s.abs(); s = torch.nan_to_num(s * torch.clamp(cap / amp.clamp(min=1e-20), max=1.0)); q, qp = g.fill(s), q
+                q, qp = clip(stepf(q, qp), cap), q
                 T = Q[j + h + 1]; E[:, h] = SC * ((g.real(q) - T).double() ** 2).sum((1, 2)) + D[r]["tr"][j + h + 1]
             e.append(E); fe.append(torch.stack([D[r]["FE"][j + h + 1] for h in range(H)], 1))
     return qtable(torch.cat(e), torch.cat(fe))
@@ -413,7 +431,7 @@ def main():
     if a.set == "random":
         best = None
         for al in (1.0, 0.5, 0.25):
-            for sc in (0.25, 0.5, 1.0, 2.0):
+            for sc in (0.0625, 0.125, 0.25, 0.5, 1.0):
                 _, res = go(f"local tanh, 512 features, scale {sc}, weight {al}", RandomFeatures(pods(5, 40, False), K(512), sc, al, 1), False, roll=False)
                 if best is None or res["one_save_val"] < best[0]: best = (res["one_save_val"], sc, al)
         _, sc, al = best; say(f"chosen on run 15: scale {sc}, weight {al}")
@@ -442,6 +460,25 @@ def main():
         for s in range(2, 5): st, _ = go(f"advected vorticity, two saves, pass {s}", Advected(True, True), True, st)
         st2, _ = go("advected vorticity + products of 8, two saves", Join([Advected(True, False), Products(pods(5, 8, True))]), True)
         for s in range(2, 4): st2, _ = go(f"advected vorticity + products of 8, two saves, pass {s}", Join([Advected(True, True), Products(pods(5, 8, True, True))]), True, st2)
+    if a.set == "refit":                           # the closed-form counterpart of the FNO's 4-step loss
+        def again(st, name, leads=4, times=2):
+            for i in range(1, times + 1):
+                src = own_forecasts(st, D, cap, leads, 2 * leads); st, res = fit(st, D, tag=f"{name}, refit {i} on own {leads}-save forecasts", src=src); run_model(st, D, cap, res, out, res["tag"]); res["diag"] = one_save_diag(st.step, D); save(out, a.out)
+            return st
+        s1, _ = go("products of 8, two saves", Products(pods(5, 8, True)), True); s2, _ = go("products of 8, two saves, pass 2", Products(pods(5, 8, True, True)), True, s1); s3, _ = go("products of 8, two saves, pass 3", Products(pods(5, 8, True, True)), True, s2)
+        again(s3, "products of 8, two saves, pass 3"); again(s3, "products of 8, two saves, pass 3", 10, 1)
+        t1, _ = go("products of 8, one save", Products(pods(5, 8, False)), False); again(t1, "products of 8, one save")
+
+    if a.set == "data":                            # how little data does a local dictionary need?
+        for strd in (2, 8, 32, 128):
+            st = None
+            for s in range(1, 4):
+                st, res = fit(Stage(Products(pods(5, 8, True, s > 1)), True, st), D, stride=strd, tag=f"products of 8, two saves, pass {s}, every {strd} saves"); run_model(st, D, cap, res, out, res["tag"]); save(out, a.out)
+            st, res = fit(Stage(Advected(True, False), True, None), D, stride=strd, tag=f"advected vorticity, two saves, every {strd} saves"); run_model(st, D, cap, res, out, res["tag"]); save(out, a.out)
+
+    if a.set == "deeprandom":                      # passes with bounded random features instead of products
+        sc, al = 0.25, 1.0; st = None
+        for s in range(1, 4): st, _ = go(f"local tanh, 512 features, two saves, pass {s}", RandomFeatures(pods(5, 40, True, s > 1), K(512), sc, al, s), True, st)
     say("PILOT159 DONE", a.set)
 
 
