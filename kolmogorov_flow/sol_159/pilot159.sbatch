@@ -3,12 +3,12 @@
 #SBATCH -p htc
 #SBATCH -q public
 #SBATCH --gres=gpu:a100:1
-#SBATCH -c 4
-#SBATCH --mem=64G
+#SBATCH -c 8
+#SBATCH --mem=72G
 #SBATCH -t 0-04:00:00
 #SBATCH -o /scratch/bhwang10/k154/log_159p_%x_%j.out
 # Code 159 pilot. One or more sets per job: sbatch pilot159.sbatch "products refine" [--dry]
-# Sets: base random products refine advected refit data transport carry deeprandom (pilot159.py), nets ablate (diag159.py);
+# Sets: base random products refine advected refit data transport carry deeprandom (pilot159.py), nets ablate unet_direct unet_noise (diag159.py);
 # a set name ending in @128 runs on the 128 x 128 grid. Without a GPU in the job the same code runs on the CPU.
 cd /scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_diffusion
 source env.sh
@@ -17,7 +17,7 @@ P=${PILOT:-/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_159}; O
 for s in $1; do
   n=64; case $s in *@128) n=128;; esac; t=${s%@*}; f=${s/@/_}${2:+_dry}
   case $t in
-    nets|ablate) python $P/diag159.py --part $t --out $O/diag_$f.json --check $C --diff $PWD $2 || rc=1 ;;
+    nets|ablate|unet_*) python $P/diag159.py --part $t --out $O/diag_$f.json --check $C --diff $PWD $2 || rc=1 ;;
     *) P159_N=$n python $P/pilot159.py --set $t --out $O/pilot_$f.json --check $C $2 || rc=1 ;;
   esac
 done
