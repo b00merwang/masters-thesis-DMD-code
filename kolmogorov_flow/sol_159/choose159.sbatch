@@ -24,7 +24,7 @@ W=""
 while read N S P T; do
   J=$(job $N $S); j=$(queued $J)
   if [ -z "$j" ]; then
-    if [ "$DRY" = 1 ]; then L="-p htc -t 0-00:40:00 --gres=none -c 8"; elif [ "${T%.*}" -lt 4 ]; then L="-p htc -t 0-03:59:00"; else L="-p public -t 1-02:00:00"; fi
+    M=$(python -c "print(int(60 * $T))"); if [ "$DRY" = 1 ]; then L="-p htc -t 40 --gres=none -c 8"; elif [ $M -lt 240 ]; then L="-p htc -t $M"; else L="-p public -t $M"; fi
     j=$(sbatch --parsable $L -J $J --export=ALL,NAME=$N,SEED=$S,ARGS="--passes $P$X" $C/sol_159/fit159.sbatch < /dev/null) || exit 1; echo $J >> $AT
   fi
   W="$W:$j"; echo "$N seed $S: job $j"

@@ -31,8 +31,8 @@ LEADS = 40                                     # saves per forecast
 TRAIN = [1, 2, 10, 11, 12, 13, 14, 15]         # training runs of every Code 157 model
 RIDGE_RUN = 15                                 # the training run on which ridges are picked (after a fit on the other seven)
 HOLDOUT = [8, 9]                               # hold-out runs of every Code 157 model: choices only
-RIDGES = [10.0 ** e for e in range(-8, 1)]     # relative to an observable's mean square
-RIDGE_LINEAR = 1e-7                            # fixed ridge of the state, constant and mirror-state columns
+RIDGES = [10.0 ** e for e in range(-12, 1)]    # relative to an observable's mean square
+RIDGE_LINEAR = (1e-10, 1e-7, 1e-5)             # state, constant and mirror-state columns: the first one that works
 CARRIED = (1, 0, -1)                           # |k|^p q for p = 1 (vorticity), 0 (velocity-sized), -1 (stream function)
 LOCAL_COEFFICIENTS = 40                        # local coefficients per input field that random features may combine
 NOISE_FEATURES = 512                           # random features of the noise-free fit that measures the one-save error
@@ -340,20 +340,21 @@ def normal_equations(p, samples, which, ks, add_to=None):
 
 def ridge_solve(G, c, n, ridge, linear, rows=None):
     """Least squares with every column scaled to unit mean square and a ridge on the observables, for the wavenumbers `rows`
-    of G (all by default). The first `linear` columns get RIDGE_LINEAR, or 1e-5 where that is not enough (a later pass can
-    be almost linear in its inputs)."""
+    of G (all by default). The first `linear` columns get the smallest ridge of RIDGE_LINEAR for which the matrix can be
+    factorized (a later pass can be almost linear in its inputs). Coefficients that cannot be found are returned as nan."""
     m = G.shape[1]; rows = torch.arange(len(G), device=DEV) if rows is None else rows
     out = torch.zeros(len(rows), m, dtype=torch.complex64, device=DEV)
-    reg = torch.full((m,), ridge, dtype=torch.float64, device=DEV); reg[:linear] = RIDGE_LINEAR
+    reg = torch.full((m,), ridge, dtype=torch.float64, device=DEV); reg[:linear] = RIDGE_LINEAR[0]
     step = max(1, int(2.5e9 / (16 * m * m)))                                       # matrices factorized at the same time
     for a in range(0, len(rows), step):
         j = rows[a:a + step]; A = G[j].to(torch.complex128) / n; b = c[j, :, 0].to(torch.complex128) / n
         s = torch.sqrt(torch.diagonal(A, dim1=1, dim2=2).real.clamp(min=1e-300))
         A /= s[:, :, None] * s[:, None, :]; b = b / s; A.diagonal(dim1=1, dim2=2).add_(reg)
-        L, info = torch.linalg.cholesky_ex(A); failed = info > 0
-        if failed.any():
-            B = A[failed]; B.diagonal(dim1=1, dim2=2)[:, :linear] += 1e-5; L[failed], info = torch.linalg.cholesky_ex(B)
-            again = failed.clone(); again[failed] = info > 0; failed = again
+        L, info = torch.linalg.cholesky_ex(A); failed = (info > 0).nonzero()[:, 0]
+        for larger in RIDGE_LINEAR[1:]:
+            if len(failed) == 0: break
+            B = A[failed]; B.diagonal(dim1=1, dim2=2)[:, :linear] += larger - RIDGE_LINEAR[0]
+            L[failed], info = torch.linalg.cholesky_ex(B); failed = failed[info > 0]
         x = torch.cholesky_solve(b[:, :, None], L)[:, :, 0]; x[failed] = float("nan"); out[a:a + step] = (x / s).to(torch.complex64)
     return out
 
@@ -369,13 +370,20 @@ def groups(p, memory):
     return out + [torch.cat(here)]
 
 
-def fit_pass(p, samples, memory):
+class OverCap(Exception):
+    """a pass is predicted to take longer than the time left"""
+
+
+def fit_pass(p, samples, memory, seconds_left=math.inf):
     """Fit one pass. The ridge is picked ring by ring on RIDGE_RUN after a fit on the other training runs; the coefficients
-    kept come from a fit on all of them. Returns a summary; p.error is the one-save error per wavenumber on RIDGE_RUN."""
+    kept come from a fit on all of them. Returns a summary; p.error is the one-save error per wavenumber on RIDGE_RUN. The
+    time of the first group of wavenumbers predicts the whole pass; OverCap is raised if that is more than seconds_left."""
     t0 = time.time(); g = p.grid; ring = g.ring; seven = [r for r in samples.runs if r != RIDGE_RUN]; parts = groups(p, memory)
     p.a = torch.zeros(len(ring), p.columns, dtype=torch.complex64, device=DEV)
     ridge = torch.zeros(len(ring), dtype=torch.long, device=DEV); err, change, energy = (torch.zeros(len(ring), dtype=torch.float64, device=DEV) for _ in range(3))
-    for ks in parts:
+    for i, ks in enumerate(parts):
+        if i == 1 and len(ring) / len(parts[0]) * (time.time() - t0) > seconds_left:
+            raise OverCap(f"predicted {len(ring) / len(parts[0]) * (time.time() - t0) / 3600:.1f} hours for one pass of {p.columns} columns, {seconds_left / 3600:.1f} left")
         G, c, n = normal_equations(p, samples, seven, ks)
         A = torch.stack([ridge_solve(G, c, n, lam, p.linear) for lam in RIDGES])           # (ridge, wavenumber, column)
         e = torch.zeros(len(RIDGES), len(ks), dtype=torch.float64, device=DEV); n15 = 0
@@ -387,8 +395,8 @@ def fit_pass(p, samples, memory):
         by_ring = torch.zeros(len(RIDGES), int(ring.max()) + 1, dtype=torch.float64, device=DEV).index_add_(1, ring[ks], e)
         ridge[ks] = by_ring.argmin(0)[ring[ks]]; err[ks] = e[ridge[ks], torch.arange(len(ks), device=DEV)]
         G, c, n = normal_equations(p, samples, [RIDGE_RUN], ks, (G, c, n))
-        for i in ridge[ks].unique():
-            here = (ridge[ks] == i).nonzero()[:, 0]; p.a[ks[here]] = ridge_solve(G, c, n, RIDGES[int(i)], p.linear, here)
+        for r in ridge[ks].unique():
+            here = (ridge[ks] == r).nonzero()[:, 0]; p.a[ks[here]] = ridge_solve(G, c, n, RIDGES[int(r)], p.linear, here)
         del G, A
     total = lambda v: torch.zeros(int(ring.max()) + 1, dtype=torch.float64, device=DEV).index_add_(0, ring, v)
     p.error = torch.sqrt(total(err) / total(torch.ones_like(err)) / n15)[ring].float()
@@ -403,6 +411,7 @@ class LocalEDMD:
 
     def __init__(self, grid, setting, seed, smallest, largest):
         self.grid, self.setting, self.seed, self.smallest, self.largest, self.passes = grid, setting, seed, smallest, largest, []
+        self.over_cap = False                                       # True if the time cap stopped the passes
 
     def step(self, now, before, passes=None):
         """one save ahead, using the first `passes` passes (all by default)"""
@@ -436,8 +445,10 @@ def batch_size(setting, grid):
     return int(max(2, min(64, 6e9 / (16 * n * len(grid.fitted) + 12 * n * grid.n ** 2))))
 
 
-def fit(setting, runs, seed, keep_going, say=print, memory=None):
-    """Fit passes one after another until keep_going(model, summaries) says stop. runs: the training runs of load_runs."""
+def fit(setting, runs, seed, keep_going, say=print, memory=None, hours=math.inf):
+    """Fit passes one after another until keep_going(model, summaries) says stop or a pass would end after `hours` (then the
+    model has the passes finished so far). runs: the training runs of load_runs."""
+    start = time.time()
     grid = Grid(setting["grid"]); spectra, lo, hi = spectra_and_range(runs, grid); model = LocalEDMD(grid, setting, seed, lo, hi)
     if memory is None: memory = 0.5 * torch.cuda.mem_get_info()[0] if DEV == "cuda" else 2e9
     mirror_all = setting["kind"] == "b"; size = batch_size(setting, grid); summaries = []
@@ -456,7 +467,9 @@ def fit(setting, runs, seed, keep_going, say=print, memory=None):
         t0 = time.time(); p = new_pass(len(model.passes) + 1)
         if samples is None: samples = Samples(runs, grid, size, noise, seed)
         else: samples.update(model.passes[-1])
-        summaries.append(fit_pass(p, samples, memory)); model.passes.append(p); summaries[-1]["seconds"] = time.time() - t0
+        try: summaries.append(fit_pass(p, samples, memory, 3600 * hours - (time.time() - start)))
+        except OverCap as e: say(f"pass {len(model.passes) + 1} is over the {hours:g}-hour cap: {e}"); model.over_cap = True; break
+        model.passes.append(p); summaries[-1]["seconds"] = time.time() - t0
     return model, summaries
 
 

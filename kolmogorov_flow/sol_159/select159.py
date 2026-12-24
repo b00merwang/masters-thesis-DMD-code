@@ -38,10 +38,9 @@ def neighbours(kind, s, keys):
 
 
 def hours(kind, s):
-    """a rough time for the job limit only: never used by the rule"""
-    points = (s["grid"] / 64) ** 2
-    columns = s["features"] if kind == "a" else (s["products"] * (1 + s["history"])) ** 2
-    return min(24, max(3.9, points * (columns / 2048) ** 2 * 2))
+    """a generous time for the job limit only: never used by the rule (the cap is checked by the fit itself)"""
+    points = (s["grid"] / 64) ** 2; columns = s["features"] if kind == "a" else (s["products"] * (1 + s["history"])) ** 2 + 60
+    return min(26, max(1.4, points * max(0.4 * columns / 512, 2.4 * (columns / 2048) ** 2)))
 
 
 def search(kind, score, log=lambda *x: None):
@@ -62,7 +61,7 @@ def search(kind, score, log=lambda *x: None):
                 both = {**here, **better}
                 if q(both) is None: return here, [both]
                 if q(both) < q(best): best = both
-            log(f"at {name(kind, here)} (Q20 {q(here):.4f}): " + ", ".join(f"{k} {v:g} {q(s):.4f}" for k, v, s in near) + (f"; together {name(kind, both)} {q(both):.4f}" if len(better) > 1 else ""))
+            log(f"at {name(kind, here)} (Q20 {q(here):.4f}; inf = over the 24-hour cap): " + ", ".join(f"{k} {v:g} {q(s):.4f}" for k, v, s in near) + (f"; together {name(kind, both)} {q(both):.4f}" if len(better) > 1 else ""))
             if q(best) < q(here): here, moved = best, True; break
         if not moved: return here, []
 

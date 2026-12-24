@@ -6,7 +6,8 @@ A setting is written as a name, used for jobs and files:
                             2 past saves, 128 x 128 grid
 The patch is counted in cells of the 64 x 64 grid, the noise in multiples of the model's own one-save error. The number of
 passes is not part of the name: passes are added until one does not lower the hold-out Q20 (at most MAX_PASSES), and
-all of them are scored. Results: <out>/<name>_s<seed>.json, model: the same name ending in .pt.
+all of them are scored. A setting whose first two passes would take more than CAP_HOURS is over the cap (Q20 = infinity).
+Results: <out>/<name>_s<seed>.json, model: the same name ending in .pt.
 Usage: python fit159.py --name a-1024-2-0.5-1-1-64 --seed 1 --out DIR [--passes 3] [--dry]"""
 import argparse
 import json
@@ -18,6 +19,7 @@ import torch
 import local_edmd as le
 
 MAX_PASSES = 6
+CAP_HOURS = 24                                                      # the cap of every Code 157 model, for one fit on one A100
 
 
 def parse(name):
@@ -51,9 +53,11 @@ def main():
         if a.passes: return n < a.passes
         return n < (3 if a.dry else MAX_PASSES) and (n == 1 or q["20"] < scores[-2]["Q"]["20"])
 
-    model, _ = le.fit(setting, runs, a.seed, keep_going, say)
-    best = min(scores, key=lambda s: s["Q"]["20"] if s["Q"]["20"] == s["Q"]["20"] else 1e9); f = os.path.join(a.out, f"{a.name}_s{a.seed}")
-    res = dict(name=a.name, setting=setting, seed=a.seed, passes=best["passes"], Q=best["Q"], Q20=best["Q"]["20"], parameters=model.parameters(best["passes"]),
+    model, _ = le.fit(setting, runs, a.seed, keep_going, say, hours=CAP_HOURS); f = os.path.join(a.out, f"{a.name}_s{a.seed}")
+    if len(scores) < 2 and model.over_cap:
+        json.dump(dict(name=a.name, setting=setting, seed=a.seed, Q20=float("inf"), over_cap=True), open(f + ".json", "w")); return say(f"{a.name}: over the {CAP_HOURS}-hour cap")
+    best = min(scores, key=lambda s: s["Q"]["20"] if s["Q"]["20"] == s["Q"]["20"] else 1e9)
+    res = dict(name=a.name, setting=setting, seed=a.seed, over_cap=model.over_cap, passes=best["passes"], Q=best["Q"], Q20=best["Q"]["20"], parameters=model.parameters(best["passes"]),
                fit_seconds=sum(s["seconds"] for s in scores[:best["passes"]]), seconds=time.time() - t0, peak_gpu_gb=torch.cuda.max_memory_allocated() / 1e9 if le.DEV == "cuda" else None,
                device=torch.cuda.get_device_name() if le.DEV == "cuda" else "cpu", scores=scores)
     torch.save(model, f + ".tmp"); os.replace(f + ".tmp", f + ".pt")
