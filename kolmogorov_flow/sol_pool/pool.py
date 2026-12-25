@@ -30,6 +30,7 @@ STALE = 900                                             # a worker without a sig
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
 KINDS = [(r"choose", 0, 45, False),
          (r"^kf157h_final", 0, 30, False),
+         (r"^kf157h_lr4e-4_200000_s[2-5]", 7.5, 60, True), # started ahead of the rule: only on GPUs with nothing else to do
          (r"^kf157h_lr.*_200000_", 1, 60, True),        # the longest chain of all: four more networks follow
          (r"^kf157[fg]_m\d+_w\d+_p64_s1$", 2, 60, True), # takes minutes: 64 passes are over the 24-hour cap
          (r"^kf159_a-8192-", 5, 330, True),             # about 4 hours per pass, saved after every pass

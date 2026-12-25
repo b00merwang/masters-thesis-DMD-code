@@ -15,11 +15,13 @@ if [ "$SLURM_JOB_NAME" = kfpool4h ] && [ ! -e "$POOL/STOP" ] && [ "$(squeue -u "
    /usr/bin/python3 -c "import sys; sys.path.insert(0, '$SP'); import pool; sys.exit(not any(j['gpus'] and j['state'] in ('WAITING', 'RUNNING') for j in pool.load().values()))"; then
   bash $SP/short_workers.sh 1
 fi
-# What this type of GPU may do: the A100 80 GB everything. The H100 trains, but not the first network of an FNO setting, because
-# the 24-hour cap is measured on the A100. Every other type only trains the networks in half precision (U-Net, diffusion).
+# What this type of GPU may do: the A100 80 GB everything. The 24-hour cap is measured on the A100, so other types get no first
+# network of a new FNO setting. The H100 trains everything else, the RTX PRO 6000 what runs in PyTorch, the A100 40 GB only the
+# networks in half precision (U-Net, diffusion).
 case "$GPU" in
   *A100*80GB*) ;;
-  *H100*) export POOL_ONLY='^kf157(h_lr|d_train|[bfg]_m.*_s[2-5]$)' ;;
+  *H100*) export POOL_ONLY='^kf157(h_lr|d_train|b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.*_s[2-5]$' ;;
+  *"RTX PRO 6000"*) export POOL_ONLY='^kf157(h_lr|d_train)|^kf159_a-4096-.*_s[2-5]$' ;;
   *) export POOL_ONLY='^kf157(h_lr|d_train)' ;;
 esac
 exec bash -l /scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_pool/worker.sh $SLURM_JOB_ID own
