@@ -35,6 +35,8 @@ KINDS = [(r"choose", 0, 45, False),
          (r"^kf159_a-8192-", 5, 330, True),             # about 4 hours per pass, saved after every pass
          (r"^kf159_a-4096-", 3, 330, False),            # measured: 263 minutes (their time limit says 576)
          (r"^kf159_a-2048-", 3, 80, False),             # measured: 54 minutes
+         (r"^kf159_b-16-", 3, 220, True),               # 2.8 hours per pass, saved after every pass
+         (r"^kf159_b-24-", 3, 330, True),               # its second pass is probably over the 24-hour cap, which the fit checks itself
          (r"^kf159_", 3, None, False),
          (r"^kf157h_lr", 4, 60, True),
          (r"^kf157[bfg]_m.*_s1$", 5, 60, True),          # the FNO rules wait for these
