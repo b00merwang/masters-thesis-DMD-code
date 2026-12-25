@@ -258,7 +258,7 @@ def find(name):
 
 def table():
     jobs = load(); clock = lambda t: time.strftime("%b %d %I:%M %p", time.localtime(t)) if t else "-"
-    for j in sorted(jobs.values(), key=lambda j: ({"RUNNING": 0, "WAITING": 1, "ENDED": 2}[j["state"]], kind(j)[0], j["id"])):
+    for j in sorted(jobs.values(), key=lambda j: ({"RUNNING": 0, "WAITING": 1, "HELD": 1, "ENDED": 2}[j["state"]], kind(j)[0], j["id"])):
         after = ",".join(str(n) for _, ns in j["after"] for n in ns if n >= 1000000 or (n in jobs and jobs[n]["state"] != "ENDED"))
         print("%6d %-8s %-36s worker %-8s run %d started %-15s code %-4s %s" % (j["id"], j["state"], j["name"], j["worker"] or "-", j["runs"],
               clock(j.get("started")), "-" if j["code"] is None else j["code"], "after " + after if after and j["state"] == "WAITING" else ""))
@@ -279,6 +279,7 @@ if __name__ == "__main__":
     elif command == "show": show(int(rest[0]))
     elif command == "end": finish(int(rest[0]), int(rest[1]))
     elif command == "requeue": change(int(rest[0]), state="WAITING", worker=None)
+    elif command == "hold": change(int(rest[0]), state="HELD")            # nobody takes it until "requeue"
     elif command == "find": find(rest[0])
     elif command == "list": table()
     else: print(__doc__)
