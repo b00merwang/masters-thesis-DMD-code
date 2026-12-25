@@ -14,8 +14,8 @@ import os
 import sys
 
 ORDER = {"a": ["features", "patch", "scale", "noise", "history", "grid"], "b": ["products", "patch", "noise", "history", "grid"]}
-LADDER = dict(features=[128, 256, 512, 1024, 2048, 4096, 8192, 16384], products=[2, 3, 5, 8, 12, 16, 24], patch=[1, 2, 3, 5, 8, 12],
-              scale=[0.0625, 0.125, 0.25, 0.5, 1, 2, 4], noise=[0, 0.25, 0.5, 1, 2, 4, 8], history=[1, 2], grid=[64, 128])
+LADDER = dict(features=[128, 256, 512, 1024, 2048, 4096], products=[2, 3, 5, 8, 12], patch=[1, 2, 3, 5, 8, 12],
+              scale=[0.0625, 0.125, 0.25, 0.5, 1, 2, 4], noise=[0, 0.25, 0.5, 1, 2, 4, 8], history=[1, 2], grid=[64, 128])   # features and products were cut on December 25 (PROTOCOL_159)
 START = {"a": dict(features=1024, patch=2, scale=0.5, noise=1, history=1, grid=64), "b": dict(products=8, patch=5, noise=0, history=2, grid=128)}
 SEEDS = 5
 if os.environ.get("DRY") == "1":                                                # short ladders and small models for the dry run
@@ -32,6 +32,7 @@ def neighbours(kind, s, keys):
     """[(changed setting, new value, whole setting)] one step down and up every ladder"""
     out = []
     for k in keys:
+        if k == "grid" and kind == "a" and SEEDS == 5: continue                 # 159a stays on 64 x 64 (cost; PROTOCOL_159, December 25)
         i = LADDER[k].index(s[k])
         out += [(k, LADDER[k][j], {**s, k: LADDER[k][j]}) for j in (i - 1, i + 1) if 0 <= j < len(LADDER[k])]
     return out
@@ -52,7 +53,9 @@ def search(kind, score, log=lambda *x: None):
     while True:
         moved = False
         for keys in (cheap, ["grid"]):
-            near = neighbours(kind, here, keys); missing = [s for s in [here] + [n[2] for n in near] if q(s) is None]
+            near = neighbours(kind, here, keys)
+            if not near: continue
+            missing = [s for s in [here] + [n[2] for n in near] if q(s) is None]
             if missing: return here, missing
             best = min((n[2] for n in near), key=q); better = {}
             for k, v, s in near:
