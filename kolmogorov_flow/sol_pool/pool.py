@@ -205,8 +205,10 @@ def take(worker, cores, gb, gpus, left):
                     age = STALE + 1
                 if age > STALE:
                     j.update(dict(state="WAITING", worker=None) if kind(j)[2] else dict(state="ENDED", code=255)); save(j)
+        if sum(worker in j.get("failed_on", []) for j in jobs.values()) >= 2:   # its node or GPU does not work: nothing more for it
+            return
         for j in sorted(jobs.values(), key=lambda j: (kind(j)[0], j["id"])):
-            if j["state"] != "WAITING" or not re.search(ONLY, j["name"]):
+            if j["state"] != "WAITING" or not re.search(ONLY, j["name"]) or worker in j.get("failed_on", []):
                 continue
             ok = ready(j, jobs, slurm)
             if ok is None:
@@ -224,6 +226,18 @@ def change(number, **new):
         with open(path(number)) as h:
             job = json.load(h)
         job.update(new); save(job)
+
+
+def finish(number, code):
+    """end of a piece of work; if work on a GPU fails within 10 minutes, the GPU may be the reason: 3 other workers may try it"""
+    with Lock():
+        with open(path(number)) as h:
+            job = json.load(h)
+        now = time.time(); failed_on = job.get("failed_on", [])
+        if code and job["gpus"] and now - job["started"] < 600:
+            failed_on = failed_on + [job["worker"]]
+        again = len(failed_on) > len(job.get("failed_on", [])) and len(failed_on) < 4
+        job.update(failed_on=failed_on, code=code, ended=now, state="WAITING" if again else "ENDED", worker=None if again else job["worker"]); save(job)
 
 
 def show(number):
@@ -261,7 +275,7 @@ if __name__ == "__main__":
     if command == "submit": submit(rest)
     elif command == "next": take(*rest)
     elif command == "show": show(int(rest[0]))
-    elif command == "end": change(int(rest[0]), state="ENDED", code=int(rest[1]), ended=time.time())
+    elif command == "end": finish(int(rest[0]), int(rest[1]))
     elif command == "requeue": change(int(rest[0]), state="WAITING", worker=None)
     elif command == "find": find(rest[0])
     elif command == "list": table()
