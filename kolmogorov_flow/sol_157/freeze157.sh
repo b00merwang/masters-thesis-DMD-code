@@ -6,6 +6,7 @@
 set -e
 U=/scratch/bhwang10/k154; D=$U/drive_mirror; C=$U/masters-thesis-DMD/kolmogorov_flow; P=/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow; SD=$P/sol_diffusion
 L=$D/long_157/frozen_157.txt; mkdir -p $D/long_157; [ -f $L ] && { echo "$L exists: Code 157 is already frozen" >&2; exit 1; }
+[ -s $D/long_160/frozen_160.txt ] || { echo "list the earlier models first: $D/long_160/frozen_160.txt (PROTOCOL_160)" >&2; exit 1; }
 F=( $C/kolmogorov_flow_157a_edmd.m $C/kolmogorov_flow_157b_fno.m $C/kolmogorov_flow_157c_reservoir.m $C/kolmogorov_flow_157e_test.m $C/kolmogorov_flow_157f_fno128.m $C/kolmogorov_flow_157g_fno128_two.m
     $SD/forecast157.py $SD/forecast157_resume.py $SD/model.py $SD/data.py $SD/train157.py $SD/kf128_trainval.h5 $SD/choice157d.json
     $SD/train157h.py $SD/select157h.py $SD/forecast157h.py $SD/runs157h/choice157h.json
