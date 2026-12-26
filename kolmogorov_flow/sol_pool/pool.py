@@ -234,7 +234,8 @@ def take(worker, cores, gb, gpus, left):
                     j.update(dict(state="WAITING", worker=None) if kind(j)[2] else dict(state="ENDED", code=255)); save(j)
         if sum(worker in j.get("failed_on", []) for j in jobs.values()) >= 2:   # its node or GPU does not work: nothing more for it
             return
-        for j in sorted(jobs.values(), key=lambda j: (kind(j)[0], j["id"])):
+        double = gpus and (not only or "kf159" in only) and not os.environ.get("POOL_TEST")   # an A100 80 GB or H100: first what no other GPU can do
+        for j in sorted(jobs.values(), key=lambda j: (kind(j)[0] + 10 * bool(double and re.search(PYTORCH, j["name"])), j["id"])):
             if j["state"] != "WAITING" or (j["gpus"] and not re.search(only, j["name"])) or worker in j.get("failed_on", []):
                 continue
             ok = ready(j, jobs, slurm)
