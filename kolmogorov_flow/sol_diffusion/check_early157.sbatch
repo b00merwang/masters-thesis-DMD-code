@@ -27,15 +27,4 @@ python forecast157_early.py $O --out $T/early | tee $T/early.txt
 if python unseal157.py --early $T/run8_copy.h5 --data $T/run8.h5 --frozen $T/nothing --run 35 --out $T/early; then echo "FAILED: unsealed without the frozen list"; exit 1; fi
 test ! -e $T/early/scores.json; touch $T/frozen.txt
 python unseal157.py --early $T/run8_copy.h5 --data $T/run8.h5 --frozen $T/frozen.txt --run 35 --out $T/early
-python - $T <<'E'
-import json, sys, glob, os
-import numpy as np
-T = sys.argv[1]; a, b, h = (json.load(open(f"{T}/{x}")) for x in ("plain/scores.json", "early/scores.json", "early/scores_hidden.json"))
-npy = sorted(os.path.basename(x) for x in glob.glob(T + "/plain/*.npy")); assert npy == sorted(os.path.basename(x) for x in glob.glob(T + "/early/*.npy")), npy
-for x in npy: assert np.array_equal(np.load(f"{T}/plain/{x}"), np.load(f"{T}/early/{x}")), x
-assert not {"Q", "err_mean"} & set(h) and set(a) == set(b); assert a["spread"] == b["spread"] and a["origins"] == b["origins"]
-r = max(np.max(np.abs(np.array(a["Q"][k]) / np.array(b["Q"][k]) - 1)) for k in a["Q"]); e = np.max(np.abs(np.array(a["err_mean"]) / np.array(b["err_mean"]) - 1))
-print(f"{len(npy)} files of forecasts identical; largest relative difference of Q {r:.1e}, of err_mean {e:.1e}"); assert r < 1e-5 and e < 1e-4
-E
-grep -E "0\.[0-9]{3}" $T/early.txt && { echo "FAILED: a number like an error was printed"; exit 1; }
-echo "EARLY CHECK PASSED"
+python check_early157_compare.py $T
