@@ -6,6 +6,7 @@ chains work unchanged: what they submit lands in this list. One JSON file, one s
 Python 3.6, standard library only.
     pool.py submit <sbatch arguments>    add work, print its number (below 1,000,000; Slurm's own numbers are above)
     pool.py next <worker> <cores> <GB> <GPUs> <minutes left>    take the first piece that fits, print its number
+    pool.py better <worker> <cores> <GB> <GPUs> <minutes left>  a piece that should replace this worker's early test forecast, if any
     pool.py show <number>                its settings as shell variables, for worker.sh
     pool.py end <number> <exit code>     mark it as ended
     pool.py requeue <number>             put interrupted work back (its code resumes from a checkpoint)
@@ -35,7 +36,8 @@ BY_GPU = [("H100", PYTORCH + r"|^kf157(b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.
 STALE = 900                                             # a worker without a sign of life for this many seconds is gone
 
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
-KINDS = [(r"choose", 0, 45, False),
+KINDS = [(r"^kf157[bh]_choose", 0, 20, False),        # measured: 3 minutes
+         (r"choose", 0, 45, False),
          (r"^kf157d_export", 0, 45, False),              # reads runs 35 and 36 for the diffusion model
          (r"^kf157e_(score_go|unseal)", 0, 10, False),            # hands the scores of the common test to Slurm (needs 128 GB)
          (r"^kf157h_final", 0, 30, False),
@@ -253,6 +255,16 @@ def take(worker, cores, gb, gpus, left):
             return print(j["id"])
 
 
+def better(worker, cores, gb, gpus, left):
+    """number of a waiting piece that this worker could start now and that comes before an early test forecast (order 9); changes nothing"""
+    cores, gb, gpus, left = int(cores), float(gb), int(gpus), int(left)
+    only, jobs = allowed(), load()
+    for j in sorted(jobs.values(), key=lambda j: (kind(j)[0], j["id"])):
+        if (j["state"] == "WAITING" and kind(j)[0] < 9 and (not j["gpus"] or re.search(only, j["name"])) and worker not in j.get("failed_on", []) and j["cores"] <= cores
+                and memory(j) <= gb and j["gpus"] <= gpus and kind(j)[1] <= left and (j["gpus"] or not gpus or kind(j)[0] <= 0) and ready(j, jobs, set())):
+            return print(j["id"])
+
+
 def change(number, **new):
     with Lock():
         with open(path(number)) as h:
@@ -306,6 +318,7 @@ if __name__ == "__main__":
     command, rest = (sys.argv[1:2] or ["help"])[0], sys.argv[2:]
     if command == "submit": submit(rest)
     elif command == "next": take(*rest)
+    elif command == "better": better(*rest)
     elif command == "show": show(int(rest[0]))
     elif command == "end": finish(int(rest[0]), int(rest[1]))
     elif command == "requeue": change(int(rest[0]), state="WAITING", worker=None)
