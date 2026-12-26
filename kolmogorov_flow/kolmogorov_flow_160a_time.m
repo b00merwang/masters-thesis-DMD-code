@@ -4,7 +4,7 @@
 % the device, in the model's own form, and stops when the forecast is finished there. Runs 35 and 36 are not read.
 % The timed forecasts use the same steps as Code 157e's functions, but keep the arrays on the device; before timing, each one is
 % compared with Code 157e's own function. time160.py does the same for the PyTorch models.
-% C160_DRY = 1: the dry-run models of Code 157.
+% C160_DRY = 1: the dry-run models of Code 157 (their POD coordinates hold run 6 in place of run 8).
 clear; clc;
 root = fullfile(userpath,'drive_mirror'); addpath(fullfile(userpath,'masters-thesis-DMD','diablo_matlab'));
 DRY = strcmp(getenv('C160_DRY'),'1'); DEV = getenv('C160_DEV'); assert(ismember(DEV,{'cpu','gpu'}),'set C160_DEV to cpu or gpu'); gpu = strcmp(DEV,'gpu');
@@ -12,12 +12,12 @@ sfx = ''; if DRY, sfx = '_dry'; end
 out = fullfile(root,['long_160' sfx]); if ~isfolder(out), mkdir(out); end
 dA = fullfile(root,['long_157a' sfx]); dB = fullfile(root,['long_157b' sfx]); dC = fullfile(root,['long_157c' sfx]); dF = fullfile(root,['long_157f' sfx]); dG = fullfile(root,['long_157g' sfx]);
 h5 = '/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_diffusion/kf128_trainval.h5';
-RUN = 8; H = 20; k = 256; B = struct('gpu',gpu,'starts',20,'budget',900); if DRY, B.budget = 60; end; T0 = tic; R = {};
+RUN = 8; PR = RUN; if DRY, PR = 6; end; H = 20; k = 256; B = struct('gpu',gpu,'starts',20,'budget',900); if DRY, B.budget = 60; end; T0 = tic; R = {};
 if gpu, g = gpuDevice; hw = g.Name; else, [~,hw] = system('lscpu | grep "Model name" | cut -d: -f2'); hw = strtrim(hw); end
 fprintf('Code 160a on %s (%s), %d CPU threads%s\n',DEV,hw,maxNumCompThreads,repmat(', DRY RUN',1,DRY));
 
 %% ---------------------------------------------------------------- the POD models
-Mc = matfile(fullfile(dA,'coords_157a.mat')); X8 = Mc.X(1,RUN); X8 = X8{1}; sel = Mc.sel; rkAll = Mc.rkAll; bases = Mc.bases; bt = bases{end};
+Mc = matfile(fullfile(dA,'coords_157a.mat')); X8 = Mc.X(1,PR); X8 = X8{1}; sel = Mc.sel; rkAll = Mc.rkAll; bases = Mc.bases; bt = bases{end};
 og = 51:20:size(X8,2)-40; oo = og(round(linspace(1,numel(og),B.starts)));
 A = load(fullfile(dA,'models_157a.mat')); ch = A.ch; chS = A.chS; r = A.r; nA = numel(A.seeds); N = ch.N;
 rfs = cell(1,nA); for q = 1:nA, rfs{q} = rfMakeT(ch.type,ch.scale,N,r,A.pre,A.seeds(q)); end
