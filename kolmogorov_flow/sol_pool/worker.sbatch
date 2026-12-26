@@ -21,7 +21,7 @@ fi
 case "$GPU" in
   *A100*80GB*) ;;
   *H100*) export POOL_ONLY='^kf157(h_lr|d_train|d_test|b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.*_s[2-5]$' ;;
-  *"RTX PRO 6000"*) export POOL_ONLY='^kf157(h_lr|d_train|d_test)|^kf159_a-4096-.*_s[2-5]$' ;;
+  *"RTX PRO 6000"*) export POOL_ONLY='^kf157(h_lr|d_train|d_test)' ;;
   *) export POOL_ONLY='^kf157(h_lr|d_train|d_test)' ;;
 esac
 exec bash -l /scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_pool/worker.sh $SLURM_JOB_ID own

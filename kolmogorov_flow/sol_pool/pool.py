@@ -27,9 +27,9 @@ JOBS, LOCK = os.path.join(POOL, "jobs"), os.path.join(POOL, "lock")
 ONLY = os.environ.get("POOL_ONLY", "")                  # set by worker.sbatch: a worker with another type of GPU takes only some work
 # What a type of GPU may take. Looked up here at every request, because Slurm keeps the copy of worker.sbatch from the time a job was
 # submitted, so the pattern in ONLY of a job that waited for long can be out of date.
+# The FNOs and the local EDMDs compute in double precision, for which an RTX PRO 6000 has a fifth of the speed of an A100.
 PYTORCH = r"^kf157(h_lr|d_train|d_test)"
 BY_GPU = [("H100", PYTORCH + r"|^kf157(b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.*_s[2-5]$"),
-          ("RTX PRO 6000", PYTORCH + r"|^kf159_a-4096-.*_s[2-5]$"),
           ("", PYTORCH)]
 STALE = 900                                             # a worker without a sign of life for this many seconds is gone
 
