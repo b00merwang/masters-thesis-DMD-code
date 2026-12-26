@@ -7,7 +7,7 @@
 #SBATCH --mem=96G
 #SBATCH -t 1-12:00:00
 #SBATCH -o /scratch/bhwang10/k154/pool/log/worker_%j.log
-# A new GPU job that only does waiting work from the list (pool.py) and ends after 30 minutes without any.
+# A new GPU job that only does waiting work from the list (pool.py) and ends after 5 minutes without any.
 GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader); echo "$GPU"
 # A 4-hour worker that starts puts a new one in the queue, as long as fewer than 16 wait and the list still has work for a GPU.
 SP=/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_pool; export POOL=${POOL:-/scratch/bhwang10/k154/pool}

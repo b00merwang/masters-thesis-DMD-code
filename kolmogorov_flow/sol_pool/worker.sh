@@ -4,7 +4,7 @@
 # 1. pauses the job's batch script, so the job does not end when its own program does   2. waits for that program to end
 # 3. does waiting work from the list (pool.py), one piece at a time, until 6 minutes before the time limit; work that resumes from
 #    a checkpoint is stopped then and put back   4. lets the batch script go on, which ends the job. The GPU is also given back after
-#    30 minutes without work, or at once if the file $POOL/STOP exists.
+#    5 minutes without work, or at once if the file $POOL/STOP exists.
 J=$1; HERE=$(dirname "$(readlink -f "$0")"); export POOL=${POOL:-/scratch/bhwang10/k154/pool}
 pool() { /usr/bin/python3 "$HERE/pool.py" "$@"; }
 say() { echo "$(date '+%b %d %I:%M:%S %p') worker $J: $*"; }
@@ -26,7 +26,7 @@ else
   touch "$POOL/main_ended/$J"; say "its own program has ended"
 fi
 idle=0
-while [ "$(left)" -ge 20 ] && [ ! -e "$POOL/STOP" ] && [ $idle -lt 30 ]; do
+while [ "$(left)" -ge 20 ] && [ ! -e "$POOL/STOP" ] && [ $idle -lt 5 ]; do
   id=$(pool next "$J" "$CORES" "$GB" "$GPUS" "$(left)")
   if [ -z "$id" ]; then idle=$((idle + 1)); sleep 60; continue; fi
   idle=0; eval "$(pool show "$id")"; T=$(left); say "starts $id $W_NAME ($T minutes left), log $W_LOG"
