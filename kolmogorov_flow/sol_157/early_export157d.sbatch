@@ -10,4 +10,4 @@
 U=/scratch/bhwang10/k154; P=/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow
 module load matlab/2026b
 cd $P; source sol_157/matlab_retry.sh
-run_matlab "userpath('$U'); maxNumCompThreads(8); kolmogorov_flow_157d_early_export"
+run_matlab "userpath('$U'); maxNumCompThreads(8); disp(version); kolmogorov_flow_157d_early_export"
