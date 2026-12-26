@@ -86,6 +86,7 @@ def row(name, one, every, count, fitted, fixed, size, precision, budget, times=1
     start = memory_start(); r = dict(name=name, seeds=count, precision=precision, fitted_one=fitted, fixed_one=fixed, model_bytes_all=size, note=note)
     for key, f in (("one", one), ("all", every)):
         if f is None: continue
+        if key == "all" and count == 1: r[key] = r["one"]; continue                             # one fit is the whole model
         r[key] = [t * times for t in clock(f, budget)]
     r["peak_bytes"] = peak() if DEV == "cuda" else size + max(0, peak() - start)
     f = count_ops or one
