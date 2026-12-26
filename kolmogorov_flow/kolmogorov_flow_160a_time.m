@@ -79,6 +79,7 @@ if ~gpu
     s = diablo_restart('read',fullfile(root,sprintf('long_run_%d',RUN),sprintf('diablo.saved.%07d',s8(oo(1)+1)))); w1 = solverT(in{1},op,dc,nst,0.5*ones(nst,1)); chk = norm(w1(:)-s.omega(:))/norm(s.omega(:)); % one save ahead; not zero, because the forcing phases are random
     fft2op = 2.5*k^2*log2(k^2); opD = nst*H*3*(5*fft2op+40*numel(s.omega)+2*k^2);
     rw = timeRow("solver (MATLAB)",one,one,1,opD,opD,0,0,'double',chk,B1,g0,m0,{op}); if nh < H, rw.one = rw.one*H/nh; rw.all = rw.all*H/nh; rw.note = sprintf('%d save(s) timed and multiplied',nh); end
+    fprintf('solver: %.2f s for %d saves (the line above is for %d); its difference is to the saved run one save later, whose forcing phases are other random numbers\n',median(rw.one),H,nh);
     R{end+1} = rw;
 end
 R = [R{:}]; if gpu, tField = struct(); end
