@@ -36,7 +36,7 @@ STALE = 900                                             # a worker without a sig
 
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
 KINDS = [(r"choose", 0, 45, False),
-         (r"^kf157e_score_go", 0, 10, False),            # hands the scores of the common test to Slurm (needs 128 GB)
+         (r"^kf157e_(score_go|unseal)", 0, 10, False),            # hands the scores of the common test to Slurm (needs 128 GB)
          (r"^kf157h_final", 0, 30, False),
          (r"^kf159[ab]_final", 0, 25, False),            # scores of finished models: minutes
          (r"^kf157h_lr4e-4_200000_s[2-5]", 7.5, 60, True), # started ahead of the rule: only on GPUs with nothing else to do
@@ -50,7 +50,8 @@ KINDS = [(r"choose", 0, 45, False),
          (r"^kf159_", 3, None, False),
          (r"^kf157h_lr", 4, 60, True),
          (r"^kf157[bfg]_m.*_s1$", 5, 60, True),          # the FNO rules wait for these
-         (r"^kf157d_test", 1, 60, True),                 # about 12 hours each, every result of the sampler is saved
+         (r"^kf157d_test_check", 0.5, 45, False),       # check of the early test forecasts
+         (r"^kf157d_test", 9, 30, True),                 # early test forecasts, about 12 hours each, every result saved: only on GPUs that nothing else needs
          (r"^kf157d_train", 6, 60, True),
          (r"^kf157[bfg]_m\d", 7, 60, True),              # more seeds of an FNO
          (r"^kf157c_final_1\d{5}_", 8, 540, False),
