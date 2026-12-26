@@ -44,7 +44,7 @@ KINDS = [(r"^kf157[bh]_choose", 0, 20, False),        # measured: 3 minutes
          (r"^kf159[ab]_final", 0, 25, False),            # scores of finished models: minutes
          (r"^kf157h_lr4e-4_200000_s[2-5]", 7.5, 60, True), # started ahead of the rule: only on GPUs with nothing else to do
          (r"^kf157h_lr.*_200000_", 1, 60, True),        # the longest chain of all: four more networks follow
-         (r"^kf157[fg]_m\d+_w\d+_p64_s1$", 2, 60, True), # takes minutes: 64 passes are over the 24-hour cap
+         (r"^kf157[bfg]_m\d+_w\d+_p64_s1$", 2, 25, True), # takes minutes: 64 passes are over the 24-hour cap
          (r"^kf159_a-8192-", 5, 330, True),             # about 4 hours per pass, saved after every pass
          (r"^kf159_a-4096-", 3, 60, True),              # 45 minutes per pass, saved after every pass
          (r"^kf159_a-2048-", 3, 80, False),             # measured: 54 minutes
@@ -52,7 +52,6 @@ KINDS = [(r"^kf157[bh]_choose", 0, 20, False),        # measured: 3 minutes
          (r"^kf159_b-24-", 3, 330, True),               # its second pass is probably over the 24-hour cap, which the fit checks itself
          (r"^kf159_", 3, None, False),
          (r"^kf157h_lr", 4, 60, True),
-         (r"^kf157b_m24_w128_p32_s1$", 4.5, 25, True),   # needs about ten more minutes (December 26, 3 PM)
          (r"^kf157[bfg]_m.*_s1$", 5, 60, True),          # the FNO rules wait for these
          (r"^kf157d_test_check", 0.5, 45, False),       # check of the early test forecasts
          (r"^kf157d_test", 9, 30, True),                 # early test forecasts, about 12 hours each, every result saved: only on GPUs that nothing else needs
