@@ -36,6 +36,7 @@ STALE = 900                                             # a worker without a sig
 
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
 KINDS = [(r"choose", 0, 45, False),
+         (r"^kf157d_export", 0, 45, False),              # reads runs 35 and 36 for the diffusion model
          (r"^kf157e_(score_go|unseal)", 0, 10, False),            # hands the scores of the common test to Slurm (needs 128 GB)
          (r"^kf157h_final", 0, 30, False),
          (r"^kf159[ab]_final", 0, 25, False),            # scores of finished models: minutes
