@@ -50,6 +50,7 @@ KINDS = [(r"choose", 0, 45, False),
          (r"^kf159_b-24-", 3, 330, True),               # its second pass is probably over the 24-hour cap, which the fit checks itself
          (r"^kf159_", 3, None, False),
          (r"^kf157h_lr", 4, 60, True),
+         (r"^kf157b_m24_w128_p32_s1$", 4.5, 25, True),   # needs about ten more minutes (December 26, 3 PM)
          (r"^kf157[bfg]_m.*_s1$", 5, 60, True),          # the FNO rules wait for these
          (r"^kf157d_test_check", 0.5, 45, False),       # check of the early test forecasts
          (r"^kf157d_test", 9, 30, True),                 # early test forecasts, about 12 hours each, every result saved: only on GPUs that nothing else needs
