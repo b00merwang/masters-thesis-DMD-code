@@ -56,7 +56,7 @@ KINDS = [(r"^kf157[bh]_choose", 0, 20, False),        # measured: 3 minutes
          (r"^kf157d_test_check", 0.5, 45, False),       # check of the early test forecasts
          (r"^kf157d_test", 9, 30, True),                 # early test forecasts, about 12 hours each, every result saved: only on GPUs that nothing else needs
          (r"^kf157d_train", 6, 60, True),
-         (r"^kf157[bfg]_m\d", 7, 60, True),              # more seeds of an FNO
+         (r"^kf157[bfg]_m\d", 7, 30, True),              # more seeds of an FNO
          (r"^kf157c_final_1\d{5}_", 8, 540, False),
          (r"^kf157c_final_[5-9]\d{4}_", 8, 240, False),
          (r"^kf157a_refit", 8, 1200, False)]
