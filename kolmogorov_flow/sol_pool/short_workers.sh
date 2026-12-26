@@ -6,6 +6,6 @@
 # 0.38, RTX PRO 6000 0.30). --time-min: the scheduler may cut a worker down to 2 hours if it can start earlier that way.
 HERE=$(dirname "$(readlink -f "$0")")
 for i in $(seq "${1:-1}"); do
-  sbatch -J kfpool4h -p htc -t 0-04:00:00 --time-min=0-02:00:00 --gres=gpu:1 --constraint="a100_80|a100_40|h100|rtxpro6000" --mem=64G \
+  sbatch -J kfpool4h -p htc -t 0-04:00:00 --time-min=0-02:00:00 --gres=gpu:1 --constraint="${2:-a100_80|a100_40|h100|rtxpro6000}" --mem=64G \
     "$HERE/worker.sbatch"
 done
