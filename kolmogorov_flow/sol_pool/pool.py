@@ -24,7 +24,13 @@ import time
 POOL = os.environ.get("POOL", "/scratch/bhwang10/k154/pool")
 SQUEUE = os.environ.get("REAL_SQUEUE", "/packages/apps/slurm-x86_64/current/bin/squeue")
 JOBS, LOCK = os.path.join(POOL, "jobs"), os.path.join(POOL, "lock")
-ONLY = os.environ.get("POOL_ONLY", "")                  # a worker with another type of GPU takes only work with these names
+ONLY = os.environ.get("POOL_ONLY", "")                  # set by worker.sbatch: a worker with another type of GPU takes only some work
+# What a type of GPU may take. Looked up here at every request, because Slurm keeps the copy of worker.sbatch from the time a job was
+# submitted, so the pattern in ONLY of a job that waited for long can be out of date.
+PYTORCH = r"^kf157(h_lr|d_train|d_test)"
+BY_GPU = [("H100", PYTORCH + r"|^kf157(b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.*_s[2-5]$"),
+          ("RTX PRO 6000", PYTORCH + r"|^kf159_a-4096-.*_s[2-5]$"),
+          ("", PYTORCH)]
 STALE = 900                                             # a worker without a sign of life for this many seconds is gone
 
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
@@ -58,6 +64,17 @@ def kind(job):
         if re.search(pattern, job["name"]):
             return order, 1 if os.environ.get("POOL_TEST") else (job["limit"] if minutes is None else minutes), resumes
     return 9, job["limit"], False
+
+
+def allowed():
+    """name pattern of the GPU work this worker may take"""
+    if not ONLY or os.environ.get("POOL_TEST"):
+        return ONLY
+    try:
+        gpu = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], stdout=subprocess.PIPE, timeout=60).stdout.decode()
+    except (OSError, subprocess.TimeoutExpired):
+        return ONLY
+    return next(pattern for name, pattern in BY_GPU if name in gpu) if gpu.strip() else ONLY
 
 
 def memory(job):
@@ -202,6 +219,7 @@ def ready(job, jobs, slurm):
 
 def take(worker, cores, gb, gpus, left):
     cores, gb, gpus, left = int(cores), float(gb), int(gpus), int(left)
+    only = allowed()
     waiting = [j for j in load().values() if j["state"] == "WAITING"]
     slurm = slurm_ended({n for j in waiting for _, ns in j["after"] for n in ns if n >= 1000000})
     with Lock():
@@ -217,7 +235,7 @@ def take(worker, cores, gb, gpus, left):
         if sum(worker in j.get("failed_on", []) for j in jobs.values()) >= 2:   # its node or GPU does not work: nothing more for it
             return
         for j in sorted(jobs.values(), key=lambda j: (kind(j)[0], j["id"])):
-            if j["state"] != "WAITING" or (j["gpus"] and not re.search(ONLY, j["name"])) or worker in j.get("failed_on", []):
+            if j["state"] != "WAITING" or (j["gpus"] and not re.search(only, j["name"])) or worker in j.get("failed_on", []):
                 continue
             ok = ready(j, jobs, slurm)
             if ok is None:
