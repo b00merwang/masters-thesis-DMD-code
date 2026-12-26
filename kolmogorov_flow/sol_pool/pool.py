@@ -29,6 +29,7 @@ STALE = 900                                             # a worker without a sig
 
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
 KINDS = [(r"choose", 0, 45, False),
+         (r"^kf157e_score_go", 0, 10, False),            # hands the scores of the common test to Slurm (needs 128 GB)
          (r"^kf157h_final", 0, 30, False),
          (r"^kf159[ab]_final", 0, 25, False),            # scores of finished models: minutes
          (r"^kf157h_lr4e-4_200000_s[2-5]", 7.5, 60, True), # started ahead of the rule: only on GPUs with nothing else to do
@@ -42,7 +43,8 @@ KINDS = [(r"choose", 0, 45, False),
          (r"^kf159_", 3, None, False),
          (r"^kf157h_lr", 4, 60, True),
          (r"^kf157[bfg]_m.*_s1$", 5, 60, True),          # the FNO rules wait for these
-         (r"^kf157d_t(rain|est)", 6, 60, True),
+         (r"^kf157d_test", 1, 60, True),                 # about 12 hours each, every result of the sampler is saved
+         (r"^kf157d_train", 6, 60, True),
          (r"^kf157[bfg]_m\d", 7, 60, True),              # more seeds of an FNO
          (r"^kf157c_final_1\d{5}_", 8, 540, False),
          (r"^kf157c_final_[5-9]\d{4}_", 8, 240, False),
@@ -215,7 +217,7 @@ def take(worker, cores, gb, gpus, left):
         if sum(worker in j.get("failed_on", []) for j in jobs.values()) >= 2:   # its node or GPU does not work: nothing more for it
             return
         for j in sorted(jobs.values(), key=lambda j: (kind(j)[0], j["id"])):
-            if j["state"] != "WAITING" or not re.search(ONLY, j["name"]) or worker in j.get("failed_on", []):
+            if j["state"] != "WAITING" or (j["gpus"] and not re.search(ONLY, j["name"])) or worker in j.get("failed_on", []):
                 continue
             ok = ready(j, jobs, slurm)
             if ok is None:
