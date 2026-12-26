@@ -30,6 +30,7 @@ ONLY = os.environ.get("POOL_ONLY", "")                  # set by worker.sbatch: 
 # The FNOs and the local EDMDs compute in double precision, for which an RTX PRO 6000 has a fifth of the speed of an A100.
 PYTORCH = r"^kf157(h_lr|d_train|d_test)"
 BY_GPU = [("H100", PYTORCH + r"|^kf157(b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.*_s[2-5]$"),
+          ("40GB", PYTORCH + r"|^kf157[bfg]_m.*_s[2-5]$"),    # the FNOs need up to 30 GB
           ("", PYTORCH)]
 STALE = 900                                             # a worker without a sign of life for this many seconds is gone
 
