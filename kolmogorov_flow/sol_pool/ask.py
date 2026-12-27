@@ -11,7 +11,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import pool
 
-WAIT, SOON, SLOW = 6, 15, 120
+WAIT, SOON, SLOW = 6, 11, 120   # work stops 6 minutes before the end and an idle worker leaves after 5, so 11 at most
 
 
 def types(need):

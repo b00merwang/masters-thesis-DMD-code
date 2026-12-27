@@ -1,6 +1,6 @@
 #!/bin/bash
 # Queues workers of 4 hours on a type of GPU that can do the work: bash short_workers.sh <at most how many>. DRY=1 only says what it would do.
-# ask.py decides how many are needed now: for work that waits and for work whose GPU has less than 15 minutes left, never more than
+# ask.py decides how many are needed now: for work that waits and for work whose GPU has less than 11 minutes left, never more than
 # 6 waiting requests. pool.py runs this script every few minutes, from inside the workers.
 # The partition htc also reaches the GPUs that belong to research groups, and short jobs get one within hours when a day-long job
 # waits for days. Networks in training save checkpoints, so another worker goes on with them. What a type of GPU may do is in
