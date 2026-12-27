@@ -9,7 +9,8 @@
 # Code 160e: times the Fortran program that made the data (it uses one core). One 20-save forecast (4 time units, 2,000 steps) from 20 start points
 # of hold-out run 8, the ones of Code 160a, after 3 warm-up runs. DRY=1: 3 start points.
 # "loop" is the program's own clock around the time steps; "wall" is the whole program with start, reading and one save.
-# Check first: started from the start file of run 35 (made on the PC), the program must repeat that run's first saves (same random numbers).
+# The random forcing phases of a build are its own, so a run is not repeated number by number. The build was checked without them: code0 on Sol and on
+# the PC agree to 7e-16 after 200 steps from the start of run 35. Here the saves are compared with run 35's: the difference comes from the phases only.
 C=/scratch/bhwang10/masters-thesis-DMD-code; U=/scratch/bhwang10/k154; M=$U/drive_mirror; O=$M/long_160; [ "$DRY" = 1 ] && O=${O}_dry
 B=$U/diablo_build_sol; N=20; WARM=3; [ "$DRY" = 1 ] && { N=3; WARM=1; }; CHECK=${CHECK:-35}
 lscpu | grep "Model name"; bash -l $C/diablo_matlab/fortran_check/build_sol.sh $B || exit 1
@@ -34,10 +35,10 @@ for f in fs:
     if not os.path.exists(g): print('missing',g); continue
     x=rd(f)[-1]; y=rd(g)[-1]; m=len(x)//8*8; x=array.array('d',x[:m]); y=array.array('d',y[:m])
     d=(sum((p-q)**2 for p,q in zip(x,y))/sum(q*q for q in y))**.5; worst=max(worst,d); print(os.path.basename(f),len(x),'numbers, relative difference %.2e'%d)
-print('CHECK worst relative difference %.2e'%worst)
+print('largest relative difference %.2e'%worst)
 P
 setup $T/count randphase_pg $M/long_run_7/diablo.start 100 100
-( cd $T/count && ./diablo > run.log 2>&1 && gprof -b -p ./diablo gmon.out > gprof.txt ); echo "calls in 100 steps:"; head -30 $T/count/gprof.txt; cp $T/count/gprof.txt $O/solver_fortran_calls.txt
+( cd $T/count && ./diablo > run.log 2>&1 && gprof -b -p ./diablo gmon.out > gprof.txt ); echo "calls in 100 steps:"; grep -E " [a-z_0-9]+_$" $T/count/gprof.txt | head -30; cp $T/count/gprof.txt $O/solver_fortran_calls.txt
 # the start points of Code 160a: 51:20:n-40, 20 of them evenly spaced
 ls $M/long_run_8 | grep '^diablo.saved' | sort > $T/files; python3 - $T/files $N <<'P' > $T/starts
 import sys
