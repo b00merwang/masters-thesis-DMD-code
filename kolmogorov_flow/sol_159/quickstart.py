@@ -1,7 +1,8 @@
 """The local EDMD (local_edmd.py) on data that is not the thesis flow: a small two-dimensional turbulent flow made here, 64 x 64.
 Shows what has to be set for a new data set. Needs PyTorch, NumPy and h5py; a few minutes on a CPU, faster on a GPU.
     python quickstart.py velocity     the state is an incompressible velocity field: both dictionaries, "a" and "b"
-    python quickstart.py scalar       the state is any one periodic field (here the vorticity): dictionary "a" only
+    python quickstart.py scalar       the state is one periodic field (the two-dimensional Kuramoto-Sivashinsky equation): dictionary "a" only
+    python quickstart.py vorticity    a case that does not work: a patch of vorticity does not fix the velocity there, which depends on the whole field
 To use other data, replace make_runs() by arrays of shape (saves, 2, n, n) for velocity or (saves, n, n) for a scalar."""
 import math
 import sys
@@ -34,6 +35,17 @@ def make_runs(ids, saves=500, nu=4e-3, dt=0.01):
     return {r: torch.stack([o[i] for o in out]) for i, r in enumerate(ids)}, inv, kz, kx
 
 
+def make_scalar_runs(ids, saves=500, length=40.0, dt=0.02):
+    """h_t = -laplace(h) - laplace^2(h) - |grad h|^2 / 2 on a periodic square of side `length`, one save per 0.5 time units, from random starts. The mean of h plays no part"""
+    k = torch.fft.fftfreq(N, 1 / N).to(le.DEV) * 2 * math.pi / length; kz, kx = torch.meshgrid(k, k, indexing="ij"); k2 = kz ** 2 + kx ** 2; keep = (kz.abs() < k.max() * 2 / 3) & (kx.abs() < k.max() * 2 / 3)
+    random = torch.Generator().manual_seed(2); w = torch.fft.fft2(0.1 * torch.randn(len(ids), N, N, generator=random).to(le.DEV)) * keep; w[:, 0, 0] = 0; out = []
+    for s in range(saves + 200):
+        for _ in range(25):
+            a, b = torch.fft.ifft2(1j * kz * w).real, torch.fft.ifft2(1j * kx * w).real; w = (w - dt / 2 * torch.fft.fft2(a ** 2 + b ** 2) * keep) / (1 - dt * (k2 - k2 ** 2)); w[:, 0, 0] = 0
+        if s >= 200: out.append(torch.fft.ifft2(w).real.float())
+    return {r: torch.stack([o[i] for o in out]) for i, r in enumerate(ids)}
+
+
 def as_runs(fields, grid, to_state):
     """what local_edmd.fit and squared_errors expect: the state as a real field, the energy of the full field, and the part of it the grid cannot hold"""
     out = {}
@@ -44,8 +56,8 @@ def as_runs(fields, grid, to_state):
 
 def main(mode):
     omega, inv, kz, kx = make_runs([1, 2, 3, 4, 5, 6]); grid = le.Grid(N)
-    speed = (torch.fft.ifft2(1j * kz * torch.fft.fft2(omega[6]) * inv).real ** 2).mean().sqrt().item() * math.sqrt(2)
-    print(f"the flow moves {speed * SAVE * N / (2 * math.pi):.1f} grid cells per save (root mean square); a patch of half-width 2 reaches 2 cells")
+    if mode != "scalar": speed = (torch.fft.ifft2(1j * kz * torch.fft.fft2(omega[6]) * inv).real ** 2).mean().sqrt().item() * math.sqrt(2)
+    if mode != "scalar": print(f"the flow moves {speed * SAVE * N / (2 * math.pi):.1f} grid cells per save (root mean square); a patch of half-width 2 reaches 2 cells")
     if mode == "velocity":
         W = {r: torch.fft.fft2(w) for r, w in omega.items()}
         fields = {r: torch.stack([torch.fft.ifft2(1j * kz * w * inv).real, torch.fft.ifft2(-1j * kx * w * inv).real], 1) for r, w in W.items()}                  # (saves, 2, n, n): u, then w
@@ -55,7 +67,7 @@ def main(mode):
         class ScalarGrid(le.Grid):
             def __init__(self, n):
                 super().__init__(n); self.to_u, self.to_w = torch.ones_like(self.to_u), torch.zeros_like(self.to_w)
-        le.Grid = ScalarGrid; grid = le.Grid(N); runs = as_runs(omega, grid, lambda V: torch.fft.rfft2(V) * grid.inside)          # the mean of the field (k = 0) is not part of the state
+        le.Grid = ScalarGrid; grid = le.Grid(N); field = omega if mode == "vorticity" else make_scalar_runs([1, 2, 3, 4, 5, 6]); runs = as_runs(field, grid, lambda V: torch.fft.rfft2(V) * grid.inside)          # the mean of the field (k = 0) is not part of the state
         settings = [dict(kind="a", features=256, patch=2, scale=1.0, noise=0.5, history=1, grid=N)]
     train = {r: runs[r] for r in (1, 2, 3, 4, 5)}; test = runs[6]; starts = torch.tensor(le.origins(len(test["q"])), device=le.DEV)
     still = [((test["q"][starts] - test["q"][starts + h]).double() ** 2).sum((1, 2)) + test["outside"][starts + h] for h in range(1, le.LEADS + 1)]
