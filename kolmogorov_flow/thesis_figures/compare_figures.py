@@ -28,6 +28,8 @@ a[0].set_ylabel("relative error up to this lead"); save(f,"compare_error_by_lead
 # 2 Q20 with intervals
 o=sorted(ALL[:11],key=lambda m:z["tab_Q20"][ix[m],0]); f,ax=plt.subplots(figsize=(6.2,3.3),constrained_layout=True)
 for j,m in enumerate(o):
+    if z["tab_Q20"][ix[m],0]>1:      # a model whose forecasts grow without bound from some start points
+        ax.annotate("grows without bound from some start points",(100,j),xytext=(-14,0),textcoords="offset points",ha="right",va="center",fontsize=8.5); ax.plot(100,j,">",color="#2a78d6" if m in G[0][1] else "#eda100",ms=7); continue
     v,l,u=100*z["tab_Q20"][ix[m]]; s=100*z["tab1_Q20"][ix[m],0]; c="#2a78d6" if m in G[0][1] else "#eda100" if m in G[1][1] else grey
     ax.plot([l,u],[j,j],color=c,lw=2.4,solid_capstyle="round"); ax.plot(v,j,"o",color=c,ms=7,mec="white",mew=1); ax.annotate(f"{v:.2f}%" if v<10 else f"{v:.1f}%",(u,j),xytext=(7,0),textcoords="offset points",va="center",fontsize=8.5)
 ax.set_yticks(range(len(o)),["No change" if m=="persistence" else NAME[m] for m in o],fontsize=9); ax.tick_params(axis="y",length=0); ax.invert_yaxis(); ax.set_xscale("log"); ax.xaxis.set_major_formatter(lambda x,p:f"{x:g}%"); ax.grid(axis="x",color="#e4e3df",lw=.6); ax.set_axisbelow(True); ax.spines["left"].set_visible(False)
