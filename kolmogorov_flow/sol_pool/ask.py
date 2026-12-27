@@ -8,7 +8,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import pool
 
-WAIT, SOON = 6, 45
+WAIT, SOON = 6, 15
 
 
 def count(jobs, workers):
