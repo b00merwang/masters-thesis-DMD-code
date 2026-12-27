@@ -30,13 +30,15 @@ ONLY = os.environ.get("POOL_ONLY", "")                  # set by worker.sbatch: 
 # submitted, so the pattern in ONLY of a job that waited for long can be out of date.
 # The FNOs and the local EDMDs compute in double precision, for which an RTX PRO 6000 has a fifth of the speed of an A100.
 PYTORCH = r"^kf157(h_lr|d_train|d_test)"
-BY_GPU = [("H100", PYTORCH + r"|^kf157(b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.*_s[2-5]$"),
+BY_GPU = [("80GB", ""),                                  # the A100 80 GB: everything, also if ONLY was inherited from another worker
+          ("H100", PYTORCH + r"|^kf157(b_m24_|[bfg]_m.*_s[2-5]$)|^kf159_a-4096-.*_s[2-5]$"),
           ("40GB", PYTORCH + r"|^kf157[bfg]_m.*_s[2-5]$"),    # the FNOs need up to 30 GB
           ("", PYTORCH)]
 STALE = 900                                             # a worker without a sign of life for this many seconds is gone
 
 # name pattern, order (lowest first), minutes that must be left to start it (None: its own time limit), resumes after a stop
 KINDS = [(r"^kf157[bh]_choose", 0, 20, False),        # measured: 3 minutes
+         (r"^kf157b_m28_w96_p32_s[2-5]$", 9, 10**6, True), # not needed: 16 passes beat 32 for seed 1 (December 27)
          (r"choose", 0, 45, False),
          (r"^kf157d_export", 0, 45, False),              # reads runs 35 and 36 for the diffusion model
          (r"^kf157e_(score_go|unseal)", 0, 10, False),            # hands the scores of the common test to Slurm (needs 128 GB)
