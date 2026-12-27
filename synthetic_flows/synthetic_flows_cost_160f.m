@@ -3,8 +3,8 @@
 % arrays and must give the error that the flow's own code saved. The clock starts with the input in memory and stops with the 59 predicted
 % coefficients. One multiplication, one addition and one function value are one operation each. Nothing is chosen here.
 % The scalar networks and the snapshot networks were not saved and are fitted again with their own settings and seeds.
-clear; clc; here = fileparts(mfilename('fullpath')); if ~isfolder(fullfile(here,'kinematic_flow')), here = fileparts(here); end
-find1 = @(n) pick(dir(fullfile(here,'**',n))); out = fullfile(here,'cost_160f'); if ~isfolder(out), mkdir(out); end
+clear; clc; here = fileparts(mfilename('fullpath')); src = getenv('C160F_DATA'); if isempty(src), src = here; end % folder with the saved files of the synthetic flows
+find1 = @(n) pick(dir(fullfile(src,'**',n))); out = fullfile(here,'cost_160f'); if ~isfolder(out), mkdir(out); end
 maxNumCompThreads(8); H = 59; R = {};
 
 %% scalar signal, windows of 10 and 1 (Codes 1-3, 6, 7)
