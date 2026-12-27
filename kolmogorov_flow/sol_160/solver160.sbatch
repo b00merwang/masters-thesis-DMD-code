@@ -9,16 +9,16 @@
 # Code 160e: times the Fortran program that made the data (it uses one core). One 20-save forecast (4 time units, 2,000 steps) from 20 start points
 # of hold-out run 8, the ones of Code 160a, after 3 warm-up runs. DRY=1: 3 start points.
 # "loop" is the program's own clock around the time steps; "wall" is the whole program with start, reading and one save.
-# Check first: started from the start file of run 7, the program must repeat that run's first saves (same random numbers).
+# Check first: started from the start file of run 35 (made on the PC), the program must repeat that run's first saves (same random numbers).
 C=/scratch/bhwang10/masters-thesis-DMD-code; U=/scratch/bhwang10/k154; M=$U/drive_mirror; O=$M/long_160; [ "$DRY" = 1 ] && O=${O}_dry
-B=$U/diablo_build_sol; N=20; WARM=3; [ "$DRY" = 1 ] && { N=3; WARM=1; }; CHECK=${CHECK:-7}
+B=$U/diablo_build_sol; N=20; WARM=3; [ "$DRY" = 1 ] && { N=3; WARM=1; }; CHECK=${CHECK:-35}
 lscpu | grep "Model name"; bash -l $C/diablo_matlab/fortran_check/build_sol.sh $B || exit 1
 PROF=-pg bash -l $C/diablo_matlab/fortran_check/build_sol.sh $B || exit 1
 module load gcc/15.2.0; T=$(mktemp -d /tmp/kf160f.XXXXXX); mkdir -p $O
 setup() { # folder, program, start file, steps, save interval
   mkdir -p $1; cp $3 $1/diablo.start; cp $M/long_run_7/input_per.dat $1/
-  sed -E "s/^( +)[0-9]+( +0\.002 .*)$/\1$4\2/; s/^( +2 +)[0-9]+( +[0-9]+ +\.FALSE\. *)$/\1$5\2/" $M/long_run_7/input.dat > $1/input.dat
-  grep -qE "^ +$4 +0\.002" $1/input.dat && grep -qE "^ +2 +$5 +" $1/input.dat || { echo "input file not changed as planned"; exit 1; }; cp $B/$2/diablo $1/; }
+  sed -E "s/^( +)[0-9]+( +0\.002 .*)$/\1$4\2/; s/^([[:space:]]+2[[:space:]]+)[0-9]+([[:space:]]+[0-9]+[[:space:]]+\.FALSE\..*)$/\1$5\2/" $M/long_run_7/input.dat > $1/input.dat
+  grep -qE "^ +$4 +0\.002" $1/input.dat && grep -qE "^[[:space:]]+2[[:space:]]+$5[[:space:]]" $1/input.dat || { echo "input file not changed as planned"; exit 1; }; cp $B/$2/diablo $1/; }
 setup $T/check randphase $M/long_run_$CHECK/diablo.start 1000 100
 ( cd $T/check && ./diablo > run.log 2>&1 ); tail -4 $T/check/run.log
 python3 - $T/check $M/long_run_$CHECK <<'P'
