@@ -267,11 +267,16 @@ def better(worker, cores, gb, gpus, left):
 def request():
     """every few minutes: requests new GPUs if work needs them soon (short_workers.sh); a failure here never disturbs a worker"""
     try:
-        mark = os.path.join(POOL, "asked")
-        if os.environ.get("POOL_TEST") or not os.environ.get("SLURM_JOB_ID") or (os.path.exists(mark) and time.time() - os.stat(mark).st_mtime < 240):
+        if os.environ.get("POOL_TEST") or not os.environ.get("SLURM_JOB_ID"):
             return
-        with open(mark, "w"):
-            pass
+        window = int(time.time() // 240)
+        try:
+            os.mkdir(os.path.join(POOL, "asked", str(window)))                     # atomic on the shared disk: one worker per 4 minutes
+        except FileExistsError:
+            return
+        for old in os.listdir(os.path.join(POOL, "asked")):
+            if int(old) < window - 5:
+                os.rmdir(os.path.join(POOL, "asked", old))
         with open(os.path.join(POOL, "log", "requests.log"), "a") as log:
             log.write(time.strftime("%b %d %I:%M:%S %p\n")); log.flush()
             subprocess.Popen(["bash", os.path.join(os.path.dirname(os.path.realpath(__file__)), "short_workers.sh"), "6"],
@@ -322,7 +327,7 @@ def table():
 
 
 if __name__ == "__main__":
-    for d in ("jobs", "beat", "main_ended", "log", "bin"):
+    for d in ("jobs", "beat", "main_ended", "log", "bin", "asked"):
         os.makedirs(os.path.join(POOL, d), exist_ok=True)
     for name in ("sbatch", "squeue"):
         if not os.path.exists(os.path.join(POOL, "bin", name)):
