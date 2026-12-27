@@ -18,7 +18,9 @@ for k = ["diffusion" "U-Net"; "choice157d.json" "runs157h/choice157h.json"]
 end
 for k = ["a" "b"; "local EDMD" "local EDMD carried"]
     f = fullfile(root,'long_159',"choice159"+k(1)+".json"); if ~isfile(f), fprintf('%s: no final choice yet, left out\n',k(2)); continue; end
-    J = jsondecode(fileread(f)); R(end+1) = row(k(2),J.fit_seconds,nan,sprintf("least-squares fits, %d passes",J.passes)); %#ok<SAGROW>
+    J = jsondecode(fileread(f)); t = J.fit_seconds; note = "";
+    if k(1) == "a", assert(numel(t) == 5 && max(t(4:5)) < 0.6*min(t(1:3)) && max(t(1:3)) < 1.01*min(t(1:3)),'the times of the local EDMD changed'); t = t(1:3); note = "; seeds 4 and 5 were interrupted and saved only the time of their last part"; end
+    R(end+1) = row(k(2),t,nan,sprintf("least-squares fits, %d passes",J.passes)+note); %#ok<SAGROW>
 end
 fprintf('%-24s %5s %10s %10s %10s %12s %10s  %s\n','model','fits','mean h','min h','max h','all fits h','s per step','');
 for r = R, s = r.seconds/3600; fprintf('%-24s %5d %10.3f %10.3f %10.3f %12.2f %10.3f  %s\n',r.name,numel(s),mean(s),min(s),max(s),sum(s),mean(r.seconds)/r.steps,r.what); end
