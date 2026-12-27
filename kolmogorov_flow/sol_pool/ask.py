@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prints how many new GPU workers to request now (short_workers.sh). Python 3.6, standard library only.
-Wanted: one worker for every piece of GPU work that could start now, and one for every piece whose GPU has less than SOON minutes left;
+Wanted: one worker for every piece of work that could start now, and one for every piece whose GPU has less than SOON minutes left;
 minus the requests already waiting and the workers without work. Never more than WAIT requests at a time."""
 import os
 import subprocess
@@ -15,7 +15,7 @@ def count(jobs, workers):
     """workers: {number: (state, minutes left)}"""
     gpu = [j for j in jobs.values() if j["gpus"]]
     busy = {j["worker"]: j for j in jobs.values() if j["state"] == "RUNNING"}
-    now = sum(j["state"] == "WAITING" and pool.ready(j, jobs, set()) is True for j in gpu)
+    now = sum(j["state"] == "WAITING" and pool.ready(j, jobs, set()) is True for j in jobs.values())   # also the rule stages without a GPU, which run in these workers
     soon = sum(j["state"] == "RUNNING" and j["worker"] in workers and workers[j["worker"]][1] < SOON for j in gpu)
     pending = sum(s == "PD" for s, _ in workers.values())
     idle = sum(s != "PD" and n not in busy and left > 60 for n, (s, left) in workers.items())
