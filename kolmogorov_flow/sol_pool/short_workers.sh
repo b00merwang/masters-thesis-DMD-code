@@ -1,5 +1,5 @@
 #!/bin/bash
-# Queues workers of 4 hours on any suitable type of GPU: bash short_workers.sh <at most how many>. DRY=1 only says what it would do.
+# Queues workers of 4 hours on a type of GPU that can do the work: bash short_workers.sh <at most how many>. DRY=1 only says what it would do.
 # ask.py decides how many are needed now: for work that waits and for work whose GPU has less than 15 minutes left, never more than
 # 6 waiting requests. pool.py runs this script every few minutes, from inside the workers.
 # The partition htc also reaches the GPUs that belong to research groups, and short jobs get one within hours when a day-long job
@@ -12,10 +12,10 @@ HERE=$(dirname "$(readlink -f "$0")"); export POOL=${POOL:-/scratch/bhwang10/k15
 # all see the same need and ask for it several times (December 27, 1:08 AM: 17 requests).
 [ -n "$SLURM_JOB_ID" ] && [ "$1" != 6 ] && exit 0
 unset POOL_ONLY                                  # what this worker's GPU may do is not true for the next one
-N=$(/usr/bin/python3 "$HERE/ask.py") || exit 1
+OUT=$(/usr/bin/python3 "$HERE/ask.py") || exit 1; read -r N TYPES <<< "$OUT"
 [ -z "$SLURM_JOB_ID" ] && [ "$N" -gt "${1:-1}" ] && N=${1:-1}
-[ -n "$DRY" ] && { echo "would request $N"; exit 0; }
+[ -n "$DRY" ] && { echo "would request $N ($TYPES)"; exit 0; }
 for ((i = 0; i < N; i++)); do
-  sbatch -J kfpool4h -p htc -t 0-04:00:00 --time-min=0-02:00:00 --gres=gpu:1 --constraint="${2:-a100_80|a100_40|h100|rtxpro6000}" --mem=64G \
+  sbatch -J kfpool4h -p htc -t 0-04:00:00 --time-min=0-02:00:00 --gres=gpu:1 --constraint="${2:-$TYPES}" --mem=64G \
     "$HERE/worker.sbatch"
 done
