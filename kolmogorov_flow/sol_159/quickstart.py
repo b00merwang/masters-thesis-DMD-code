@@ -11,7 +11,7 @@ import torch
 
 import local_edmd as le
 
-N, SAVE = 64, 0.2                                    # grid; time between saves
+N, SAVE = 64, float(sys.argv[2]) if len(sys.argv) > 2 else 0.1                                    # grid; time between saves
 le.FULL = N                                          # grid on which errors are counted: here the grid of the data itself
 le.SAVE_TIME = SAVE                                  # used by dictionary "b" to follow the flow back over one save (domain length 2 pi)
 le.RIDGE_RUN = 5                                     # the training run on which the ridges are picked
@@ -44,6 +44,8 @@ def as_runs(fields, grid, to_state):
 
 def main(mode):
     omega, inv, kz, kx = make_runs([1, 2, 3, 4, 5, 6]); grid = le.Grid(N)
+    speed = (torch.fft.ifft2(1j * kz * torch.fft.fft2(omega[6]) * inv).real ** 2).mean().sqrt().item() * math.sqrt(2)
+    print(f"the flow moves {speed * SAVE * N / (2 * math.pi):.1f} grid cells per save (root mean square); a patch of half-width 2 reaches 2 cells")
     if mode == "velocity":
         W = {r: torch.fft.fft2(w) for r, w in omega.items()}
         fields = {r: torch.stack([torch.fft.ifft2(1j * kz * w * inv).real, torch.fft.ifft2(-1j * kx * w * inv).real], 1) for r, w in W.items()}                  # (saves, 2, n, n): u, then w
