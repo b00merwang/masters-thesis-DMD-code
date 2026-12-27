@@ -9,7 +9,7 @@ if [ ! -f $B/fftw2/lib/librfftw.a ]; then
   make -j8 > ../fftw_make.log 2>&1; make install >> ../fftw_make.log 2>&1; cd $B; echo FFTW2_BUILD_OK
 fi
 D=code0${PROF:+_pg}; [ ! -e $D ] || mv $D $D.old.$$; cp -R $R/original_fortran $D; cd $D
-sed -i 's/=512)/=256)/' grid_def; [ $(grep -c '=256)' grid_def) = 2 ] || { echo 'grid_def is not as expected'; exit 1; } # the 256 x 256 grid of the data
+printf '      PARAMETER (%s)\n' NX=256 NY=1 NZ=256 N_TH=1 > grid_def # the 256 x 256 grid of the data (cases/case1/grid_def)
 sed -i -e "s/open(1001,name=/open(1001,file=/" -e "s/IF (0) THEN/IF (.FALSE.) THEN/" -e "s/IF ((FLAVRS.eq.'BSTA'))THEN/IF (.FALSE.) THEN/" periodic.f
 sed -i -e "s/if (0) then !Control spin up/if (.FALSE.) then !Control spin up/" diablo.f
 F="-O2 $PROF -fdefault-integer-8 -std=legacy -fallow-argument-mismatch -w -I."
