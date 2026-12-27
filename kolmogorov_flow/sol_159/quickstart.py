@@ -36,13 +36,17 @@ def make_runs(ids, saves=500, nu=4e-3, dt=0.01):
 
 
 def make_scalar_runs(ids, saves=500, length=40.0, dt=0.02):
-    """h_t = -laplace(h) - laplace^2(h) - |grad h|^2 / 2 on a periodic square of side `length`, one save per 0.5 time units, from random starts. The mean of h plays no part"""
-    k = torch.fft.fftfreq(N, 1 / N).to(le.DEV) * 2 * math.pi / length; kz, kx = torch.meshgrid(k, k, indexing="ij"); k2 = kz ** 2 + kx ** 2; keep = (kz.abs() < k.max() * 2 / 3) & (kx.abs() < k.max() * 2 / 3)
-    random = torch.Generator().manual_seed(2); w = torch.fft.fft2(0.1 * torch.randn(len(ids), N, N, generator=random).to(le.DEV)) * keep; w[:, 0, 0] = 0; out = []
-    for s in range(saves + 200):
-        for _ in range(25):
-            a, b = torch.fft.ifft2(1j * kz * w).real, torch.fft.ifft2(1j * kx * w).real; w = (w - dt / 2 * torch.fft.fft2(a ** 2 + b ** 2) * keep) / (1 - dt * (k2 - k2 ** 2)); w[:, 0, 0] = 0
-        if s >= 200: out.append(torch.fft.ifft2(w).real.float())
+    """h_t = -laplace(h) - laplace^2(h) - |grad h|^2 / 2 on a periodic square of side `length`, one save per 0.2 time units, from random starts. The mean of h plays no part"""
+    k = torch.fft.fftfreq(N, 1 / N, dtype=torch.float64).to(le.DEV) * 2 * math.pi / length; kz, kx = torch.meshgrid(k, k, indexing="ij"); k2 = kz ** 2 + kx ** 2; keep = (kz.abs() < k.max() * 2 / 3) & (kx.abs() < k.max() * 2 / 3)
+    L = k2 - k2 ** 2; safe = torch.where(L.abs() > 1e-9, L, torch.ones_like(L)); E = torch.exp(dt * L)                       # exponential Runge-Kutta steps of second order
+    P1 = torch.where(L.abs() > 1e-9, (E - 1) / safe, torch.full_like(L, dt)); P2 = torch.where((L * dt).abs() > 1e-6, (E - 1 - L * dt) / (safe ** 2 * dt), torch.full_like(L, dt / 2))
+
+    def rest(w):
+        a, b = torch.fft.ifft2(1j * kz * w).real, torch.fft.ifft2(1j * kx * w).real; f = -0.5 * torch.fft.fft2(a ** 2 + b ** 2) * keep; f[:, 0, 0] = 0; return f
+    random = torch.Generator().manual_seed(2); w = torch.fft.fft2(0.1 * torch.randn(len(ids), N, N, generator=random, dtype=torch.float64).to(le.DEV)) * keep; w[:, 0, 0] = 0; out = []
+    for s in range(saves + 300):                                                                                             # the first 300 saves are not used
+        for _ in range(10): f = rest(w); a = E * w + P1 * f; w = a + P2 * (rest(a) - f)
+        if s >= 300: out.append(torch.fft.ifft2(w).real.float())
     return {r: torch.stack([o[i] for o in out]) for i, r in enumerate(ids)}
 
 
