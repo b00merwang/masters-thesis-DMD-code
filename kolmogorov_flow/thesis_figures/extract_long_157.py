@@ -1,6 +1,6 @@
 # Vorticity of the long runs of Code 157e (2,000 saves, 128 x 128) and of the true flow at the same times, for long_video.py:
 # python extract_long_157.py <long_157 folder> <coords_157a.mat> <sol_diffusion folder> <output.npz>   (on Sol, h5py)
-# Stored in 8 bits, -20 to 20 (0.157 per step). Saves that are not finite, or larger than 1e3, are marked in "ok".
+# Stored in 8 bits, -20 to 20 (0.157 per step). Saves that are not finite, or larger than 1e6, are marked in "ok".
 import sys, json, numpy as np, h5py
 D, CO, SD, out = sys.argv[1:]; F = h5py.File(D + "/figdata_157.mat", "r"); FR = F["FR"]; n = FR["unet"].shape[0]; run, org = int(FR["run"][0, 0]), int(FR["origin"][0, 0])
 def vort(V, g=128):                                              # V: saves x (u, w) x z x x  ->  w_x - u_z on the g x g grid
@@ -23,7 +23,7 @@ def go(read, conv):
     W, ok = np.zeros((n, 128, 128), np.uint8), np.zeros(n, bool)
     for a in range(0, n, 100):
         with np.errstate(all="ignore"):
-            v = read(a, min(a + 100, n)); good = np.isfinite(v).reshape(len(v), -1).all(1); v = np.where(good.reshape(-1, *[1] * (v.ndim - 1)), v, 0); w = conv(v); ok[a:a + 100] = good & (abs(w).max((1, 2)) < 1e3)
+            v = read(a, min(a + 100, n)); good = np.isfinite(v).reshape(len(v), -1).all(1); v = np.where(good.reshape(-1, *[1] * (v.ndim - 1)), v, 0); w = conv(v); ok[a:a + 100] = good & (abs(w).max((1, 2)) < 1e6)
         W[a:a + 100] = np.clip((w + 20) / 40 * 255, 0, 255).round()
     return W, ok
 z = {}; T = h5py.File(SD + "/kf128_test3536.h5", "r")[f"run_{run}/V"]; dif = np.load(f"{SD}/test157/seed1_run{run}/free_run_fields.npy", mmap_mode="r"); assert dif.shape == (n, 2, 128, 128)
