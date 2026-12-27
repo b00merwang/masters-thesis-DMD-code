@@ -88,9 +88,9 @@ case 'time'
     for a = 1:nm
         [g0,m0] = memStart(gpu); P = part(M,a); P = devAll(P,gpu); X = X2; if a == 7, X = X1; end; lag = 0; if ismember(a,[1 3]), lag = w; elseif a == 4, lag = 4; end
         in = arrayfun(@(o) dev(X(:,o-lag:o),gpu),oo,'UniformOutput',false); ns = seedsOf(a);
-        run = @(j,q) forecast(a,P,in{j},in{j},lag+1,H,q); one = @(j) run(j,min(1,ns-1)); all = @(j) run(j,0); % one seed; the whole model (0)
-        ref = forecast(a,M,X2,X1,oo(1),H,0); chk = relErr(all(1),ref); [op1,opA,fitted,fixed] = counts(a,M,H,ns);
-        R{a} = timeRow(name(a),one,all,ns,op1,opA,fitted,fixed,'double',chk,B,g0,m0,P); clear P in one all run
+        fc = @(j,q) forecast(a,P,in{j},in{j},lag+1,H,q); one = @(j) fc(j,min(1,ns-1)); whole = @(j) fc(j,0); % one seed; the whole model (0)
+        ref = forecast(a,M,X2,X1,oo(1),H,0); chk = relErr(whole(1),ref); [op1,opA,fitted,fixed] = counts(a,M,H,ns);
+        R{a} = timeRow(name(a),one,whole,ns,op1,opA,fitted,fixed,'double',chk,B,g0,m0,P); clear P in one whole fc
     end
     R = [R{:}]; tfit = nan(1,nm);
     if ~gpu   % one fit of every model that is fitted by least squares, on the same cores
