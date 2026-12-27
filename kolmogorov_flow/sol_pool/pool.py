@@ -264,6 +264,22 @@ def better(worker, cores, gb, gpus, left):
             return print(j["id"])
 
 
+def request():
+    """every few minutes: requests new GPUs if work needs them soon (short_workers.sh); a failure here never disturbs a worker"""
+    try:
+        mark = os.path.join(POOL, "asked")
+        if os.environ.get("POOL_TEST") or not os.environ.get("SLURM_JOB_ID") or (os.path.exists(mark) and time.time() - os.stat(mark).st_mtime < 240):
+            return
+        with open(mark, "w"):
+            pass
+        with open(os.path.join(POOL, "log", "requests.log"), "a") as log:
+            log.write(time.strftime("%b %d %I:%M:%S %p\n")); log.flush()
+            subprocess.Popen(["bash", os.path.join(os.path.dirname(os.path.realpath(__file__)), "short_workers.sh"), "6"],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    except Exception:
+        pass
+
+
 def change(number, **new):
     with Lock():
         with open(path(number)) as h:
@@ -316,11 +332,11 @@ if __name__ == "__main__":
                 pass
     command, rest = (sys.argv[1:2] or ["help"])[0], sys.argv[2:]
     if command == "submit": submit(rest)
-    elif command == "next": take(*rest)
-    elif command == "better": better(*rest)
+    elif command == "next": take(*rest); request()
+    elif command == "better": better(*rest); request()
     elif command == "show": show(int(rest[0]))
     elif command == "end": finish(int(rest[0]), int(rest[1]))
-    elif command == "requeue": change(int(rest[0]), state="WAITING", worker=None)
+    elif command == "requeue": change(int(rest[0]), state="WAITING", worker=None); request()
     elif command == "hold": change(int(rest[0]), state="HELD")            # nobody takes it until "requeue"
     elif command == "find": find(rest[0])
     elif command == "list": table()
