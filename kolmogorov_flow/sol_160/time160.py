@@ -57,6 +57,9 @@ def sync():
     if DEV == "cuda": torch.cuda.synchronize()
 
 
+PARTS = ""
+
+
 def clock(f, budget):
     """seconds of f(j) for the start points j, after 3 warm-ups. If the 23 forecasts would take longer than `budget` seconds: 1 warm-up
     and as many start points as fit in the budget, at least 3"""
@@ -87,7 +90,11 @@ def row(name, one, every, count, fitted, fixed, size, precision, budget, times=1
     for key, f in (("one", one), ("all", every)):
         if f is None: continue
         if key == "all" and count == 1: r[key] = r["one"]; continue                             # one fit is the whole model
+        # on the CPU every timed row is saved at once, so that a job that ends early is continued by the next one on the same type of CPU
+        part = f"{PARTS}/{name.replace(' ', '_')}_{key}.json" if PARTS else ""
+        if part and os.path.exists(part): r[key] = json.load(open(part)); print("from an earlier job:", end=" "); continue
         r[key] = [t * times for t in clock(f, budget)]
+        if part: json.dump(r[key], open(part, "w"))
     r["peak_bytes"] = peak() if DEV == "cuda" else size + max(0, peak() - start)
     f = count_ops or one
     with FlopCounterMode(display=False) as check, torch.no_grad(): f(0)
@@ -101,6 +108,9 @@ def row(name, one, every, count, fitted, fixed, size, precision, budget, times=1
 @torch.no_grad()
 def main():
     p = argparse.ArgumentParser(); p.add_argument("--out", required=True); p.add_argument("--dry", action="store_true"); a = p.parse_args()
+    if DEV == "cpu" and not a.dry:
+        global PARTS
+        PARTS = a.out + "/parts_py_" + "_".join(next(x.split(":")[1] for x in open("/proc/cpuinfo") if x.startswith("model name")).split()); os.makedirs(PARTS, exist_ok=True)
     budget = 60 if a.dry else 900; torch.backends.mha.set_fastpath_enabled(False); data = SD + "/kf128_trainval.h5"; rows = []; half = "bfloat16" if DEV == "cuda" else "float32"
     with h5py.File(data, "r") as f:
         n = f[f"run_{RUN}/V"].shape[0] if not a.dry else 600; every = np.arange(50, n - 40, 20); starts = every[np.linspace(0, len(every) - 1, STARTS).round().astype(int)]

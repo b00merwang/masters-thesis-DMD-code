@@ -14,6 +14,8 @@ dA = fullfile(root,['long_157a' sfx]); dB = fullfile(root,['long_157b' sfx]); dC
 h5 = '/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_diffusion/kf128_trainval.h5';
 RUN = 8; PR = RUN; if DRY, PR = 6; end; H = 20; k = 256; B = struct('gpu',gpu,'starts',20,'budget',900); if DRY, B.budget = 60; end; T0 = tic; R = {};
 if gpu, g = gpuDevice; hw = g.Name; else, [~,hw] = system('lscpu | grep "Model name" | cut -d: -f2'); hw = strtrim(hw); end
+% on the CPU every timed row is saved at once, so that a job that ends early is continued by the next one on the same type of CPU
+B.parts = ''; if ~gpu && ~DRY, B.parts = fullfile(out,['parts_cpu_' regexprep(hw,'[^A-Za-z0-9]+','_')]); if ~isfolder(B.parts), mkdir(B.parts); end, end
 fprintf('Code 160a on %s (%s), %d CPU threads%s\n',DEV,hw,maxNumCompThreads,repmat(', DRY RUN',1,DRY));
 
 %% ---------------------------------------------------------------- the POD models
@@ -95,8 +97,13 @@ function R = timeRow(name,one,all,ns,opOne,opAll,fitted,fixed,prec,chk,B,g0,m0,k
 R = struct('name',name,'seeds',ns,'precision',prec,'check',chk,'ops_one',opOne,'ops_all',opAll,'fitted_one',fitted,'fixed_one',fixed,'model_bytes_all',bytesOf(keep));
 if B.gpu, tol = 1e-5; else, tol = 1e-6; end
 if ~startsWith(name,"solver"), assert(chk < tol,'%s: the timed forecast differs from Code 157e''s function by %.2e',name,chk); end
-R.one = clockIt(one,B); if ns > 1, R.all = clockIt(all,B); else, R.all = R.one; end
-if B.gpu, g = gpuDevice; R.peak_bytes = g.TotalMemory-g.AvailableMemory-g0; else, R.peak_bytes = R.model_bytes_all+max(0,peakRss()-m0); end; R.note = '';
+R.note = ''; pf = ''; if ~isempty(B.parts), pf = fullfile(B.parts,[regexprep(char(name),'[^A-Za-z0-9]+','_') '.json']); end
+if isfile(pf), L = jsondecode(fileread(pf)); R.one = L.one(:)'; R.all = L.all(:)'; R.note = L.note; fprintf('from an earlier job: ');
+else
+    R.one = clockIt(one,B); if ns > 1, R.all = clockIt(all,B); else, R.all = R.one; end
+    if ~isempty(pf), fid = fopen(pf,'w'); fprintf(fid,'%s',jsonencode(struct('one',R.one,'all',R.all,'note',''))); fclose(fid); end
+end
+if B.gpu, g = gpuDevice; R.peak_bytes = g.TotalMemory-g.AvailableMemory-g0; else, R.peak_bytes = R.model_bytes_all+max(0,peakRss()-m0); end
 fprintf('%-18s one %.4f s [%.4f, %.4f], whole model (%d) %.4f s, %d and %d start points; %.3g operations; difference from Code 157e %.1e\n',name,median(R.one),min(R.one),max(R.one),ns,median(R.all),numel(R.one),numel(R.all),opAll,chk);
 end
 function t = clockIt(f,B)
