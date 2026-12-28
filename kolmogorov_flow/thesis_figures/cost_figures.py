@@ -44,12 +44,16 @@ with open(O+"/cost_table.tex","w") as f:
     f.write("\\begin{tabular}{|l|l|l|l|l|l|l|}\n\\hline\nModel & $Q_{20}$ & Operations & GPU (s) & CPU (s) & Fitted numbers & Fit (h) \\\\\n\\hline\n")
     for n,q in rows:
         if q["table"]=="A": f.write(f"{NAME[n]} & {'unbounded' if q['Q20']>1 else format(q['Q20'],'.3f')} & {fmt(q['ops'])} & {sec(q.get('gpu'))} & {sec(q.get('cpu'))} & {fmt(q['fitted'])} & {q['fit_h']:.1f} \\\\\\hline\n")
+    for n,o,t in sol: f.write(f"{'Flow solver, MATLAB' if 'MATLAB' in n else 'Flow solver, Fortran (1 core)'} & -- & {fmt(o)} & -- & {sec(t)} & -- & -- \\\\\\hline\n")
     f.write("\\end{tabular}\n")
 # figure: Q20 against operations and against GPU time
-P=dict(edmd=(6,-10,"left"),esn=(6,5,"left"),fno=(-7,-3,"right"),fno128two=(7,-3,"left"),unet=(7,4,"left"),diffusion=(-7,-3,"right"),local_a=(7,-3,"left"),local_b=(-7,-3,"right"))
+P=dict(edmd=(-2,-11,"right"),esn=(6,5,"left"),fno=(7,4,"left"),fno128two=(7,-3,"left"),unet=(7,4,"left"),diffusion=(-7,-3,"right"),local_a=(7,-3,"left"),local_b=(-7,-3,"right"))
 S=dict(edmd="EDMD and two-scale",esn="Reservoir",fno="FNO, 64 grid",fno128two="FNO, 128 grid,\ntwo saves",unet="U-Net",diffusion="Diffusion",local_a="Local EDMD",local_b="Local EDMD,\ncarried vorticity")
 f,a=plt.subplots(1,2,figsize=(6.5,3.7),sharey=True,constrained_layout=True)
-for ax,k,xl in ((a[0],"ops","operations for one forecast"),(a[1],"gpu","seconds for one forecast on one A100")):
+f2,a2=plt.subplots(figsize=(4.6,3.7),constrained_layout=True)
+for ax,k,xl in ((a[0],"ops","operations for one forecast"),(a[1],"gpu","seconds for one forecast on one A100"),(a2,"cpu","seconds for one forecast on 8 CPU cores")):
+    if so and k in ("ops","cpu"):      # the flow solver has no error of its own: a line at its cost
+        ax.axvline(so[k],color="#8a8984",lw=1,ls=(0,(4,2)),zorder=1); ax.annotate("flow solver",(so[k],2.0 if k=="ops" else 16),xytext=(-3,0),textcoords="offset points",ha="right",va="center",fontsize=7.5,color="#52514e")
     ax.set_xscale("log"); ax.set_yscale("log"); ax.grid(color="#e4e3df",lw=.6); ax.set_axisbelow(True); ax.set_xlabel(xl); ax.minorticks_off()
     for n,q in rows:
         if q["Q20"]>1 or q.get(k) is None: continue
@@ -62,9 +66,11 @@ for ax,k,xl in ((a[0],"ops","operations for one forecast"),(a[1],"gpu","seconds 
         if k=="gpu" and m=="local_a": dx,dy,ha=-7,-3,"right"
         if k=="gpu" and m=="fno128two": dx,dy,ha=-7,-6,"right"
         if k=="gpu" and m=="fno": dx,dy,ha=7,-1,"left"
+        if k=="cpu": dx,dy,ha=dict(local_b=(-7,-3,"right"),unet=(0,-12,"right"),local_a=(7,3,"left"),fno=(7,3,"left"),fno128two=(7,-3,"left"),esn=(7,3,"left"),edmd=(-2,-11,"right"),diffusion=(-7,-3,"right"))[m]
         ax.annotate(S[m],(q[k],100*q["Q20"]),xytext=(dx,dy),textcoords="offset points",ha=ha,va="center",fontsize=7.5,linespacing=1)
-a[0].set_ylabel("relative error up to lead time 4"); a[0].yaxis.set_major_formatter(lambda v,p:f"{v:g}%"); a[0].set_yticks([2,5,10,20,50]); a[0].set_ylim(1.8,65)
+for ax in (a[0],a2): ax.set_ylabel("relative error up to lead time 4"); ax.yaxis.set_major_formatter(lambda v,p:f"{v:g}%"); ax.set_yticks([2,5,10,20,50]); ax.set_ylim(1.8,65)
 a[0].plot([],[],"o",ms=7,color="#2a78d6",mec="white",label="Least-squares models"); a[0].plot([],[],"s",ms=7,color="#eda100",mec="white",label="Neural networks"); a[0].plot([],[],"o",ms=5,mfc="white",mec="#8a8984",mew=1.1,label="Earlier models")
 f.legend(*a[0].get_legend_handles_labels(),loc="outside lower center",ncol=3)
-f.savefig(O+"/compare_cost.pdf",bbox_inches="tight"); f.savefig(O+"/compare_cost.png",bbox_inches="tight",dpi=200)
+f2.legend(*a[0].get_legend_handles_labels(),loc="outside lower center",ncol=3,columnspacing=1,handletextpad=.3)
+for g,n in ((f,"compare_cost"),(f2,"compare_cost_cpu")): g.savefig(f"{O}/{n}.pdf",bbox_inches="tight"); g.savefig(f"{O}/{n}.png",bbox_inches="tight",dpi=200)
 print(open(O+"/cost_table.csv").read()); print(open(O+"/cost_table.tex").read())
