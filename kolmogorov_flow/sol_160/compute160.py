@@ -28,8 +28,8 @@ MODELS = [(r"^kf157a", "EDMD and two-scale"), (r"^kf157b", "FNO-64"), (r"^kf157c
 DRY = r"dry|smoke|bench|check|gputest|env_rtx|_m[246]_|lr1\.6e-3|_(25|50)k|_(50|25)000_|^kf159_[ab]-(64|128|256|2|3|5)-.*dry"
 FINAL = {"FNO-64": None, "FNO-128": r"m32_w64_p32_s[2-5]", "FNO-128 two saves": r"m32_w64_p32_s[2-5]", "U-Net": r"lr4e-4_200(000|k)_s[2-5]|_final", "diffusion": r"lr2e-4_200(000|k)_s[2-5]",
          "local EDMD": r"4096-2-1-0\.5-1-64_s[2-5]|_final", "local EDMD carried": r"_final", "reservoir": r"_final", "EDMD and two-scale": r"_refit"}
-# the choice of FNO-64 is not made yet: any size with seeds 2-5 is one of its final fits
-FINAL["FNO-64"] = r"_s[2-5]"
+# seeds 2-5 of FNO-64 with 32 passes were started before 16 passes won and then stopped: tuning
+FINAL["FNO-64"] = r"m28_w96_p16_s[2-5]"
 
 
 def run(*command):
