@@ -5,7 +5,8 @@ read off half way along and at the start of the path of the fluid that arrives a
 the velocity at the last two saves. Path pass 1 extrapolates it; later path passes also use the velocity that belongs to the
 vorticity carried along the path before. Nothing here is learned.
 A network gets each field as a velocity change from the present save in the units of its target, so 12 channels.
-    python physics162.py --data kf128_trainval.h5 --out kf128_carried.h5 [--dry]     inputs for all training samples"""
+    python physics162.py --data kf128_trainval.h5 --out kf128_carried.h5 [--dry]     inputs for all training samples
+    python physics162.py --data kf128_trainval.h5 --out reference.h5 --reference N   a few samples to check carried162.m, N path passes"""
 import argparse
 import json
 import os
@@ -57,8 +58,18 @@ def choose_passes(V, p):
     return torch.sqrt(err / size).tolist()
 
 
+def reference(a):
+    s = load_stats(a.data)
+    with h5py.File(a.data, "r") as f, h5py.File(a.out, "w") as o:
+        V = [f[f"run_{r}/V"] for r in (2, 9)]; t = [(v, j) for v in V for j in (1, len(v) // 2, len(v) - 1)]
+        b, n = (np.stack([v[j + d] for v, j in t]) for d in (-1, 0)); o["before"], o["now"], o["passes"] = b, n, a.reference
+        o["P"] = Physics(s, a.reference)(torch.from_numpy(b).to(le.DEV), torch.from_numpy(n).to(le.DEV)).cpu().numpy()
+        for k in ("dmean", "dstd"): o[k] = s[k]
+
+
 def main():
-    a = argparse.ArgumentParser(); a.add_argument("--data", required=True); a.add_argument("--out", required=True); a.add_argument("--dry", action="store_true"); a = a.parse_args()
+    a = argparse.ArgumentParser(); a.add_argument("--data", required=True); a.add_argument("--out", required=True); a.add_argument("--dry", action="store_true"); a.add_argument("--reference", type=int); a = a.parse_args()
+    if a.reference: return reference(a)
     t0 = time.time(); stats = load_stats(a.data); cap = 200 if a.dry else None
     with h5py.File(a.data, "r") as f, h5py.File(a.out + ".tmp", "w") as o:
         e = choose_passes(f["run_15/V"][:cap], Physics(stats, 1)); passes = 1 + int(np.argmin(e)); p = Physics(stats, passes)

@@ -8,20 +8,20 @@ import subprocess
 import sys
 import time
 
-from select162 import ROOT, folder, needs, score
+from select162 import ROOT, fno_file, folder, needs, score
 
-KINDS, MOST = ("unet", "diffusion"), int(os.environ.get("MOST", 4))
+KINDS, MOST = ("unet", "diffusion", "fno"), int(os.environ.get("MOST", 6))
 JOB, GPU = os.environ["SLURM_JOB_ID"], os.environ.get("GPU", "a100")
 END = time.time() + 60 * float(os.environ.get("MINUTES", 232))       # of a 4-hour job
 LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_trainval.h5"
 
 
 def queue(*a): return subprocess.run(["squeue", "-h", "-u", os.environ["USER"], *a], capture_output=True, text=True, check=True).stdout.split()
-def name(t): return f"{t[0]}_lr{t[1]}_{t[2]}_s{t[3]}"
+def name(t): return f"{t[0]}_{t[1]}_{t[2]:g}_s{t[3]}"
 
 
 def open_tasks():
-    """what is needed, one entry per network, the two kinds in turn"""
+    """what is needed, one entry per network, the kinds in turn"""
     lists = []
     for kind in KINDS:
         seen = {}
@@ -53,9 +53,9 @@ def claim():
 def release(t): os.rename(f"{LOCKS}/{name(t)}", f"{LOCKS}/old_{name(t)}_{JOB}_{time.time_ns()}")
 
 
-def run(args, checkpoint=None):
+def run(args, checkpoint=None, program=None, env=None):
     """True if the command finished; False if the time was over"""
-    p = subprocess.Popen([sys.executable, *args], start_new_session=True); last, gap = None, 1900.0
+    p = subprocess.Popen([program or sys.executable, *args], start_new_session=True, env=env); last, gap = None, 1900.0
     stamp = lambda: os.path.getmtime(checkpoint) if checkpoint and os.path.exists(checkpoint) else None
     last = stamp()
     while p.poll() is None:
@@ -73,7 +73,13 @@ def run(args, checkpoint=None):
 
 
 def work(t):
-    kind, tag, k, seed, sampling = t; d = folder(kind, tag, k, seed); os.makedirs(d, exist_ok=True); n = ["../sol_162/nets162.py"]
+    kind, tag, k, seed, sampling = t
+    if kind == "fno":                                                # MATLAB, without the libraries of the Python environment
+        f = fno_file(tag, k, seed); m, w = tag[1:].split("_w"); env = {n: v for n, v in os.environ.items() if n not in ("LD_PRELOAD", "LD_LIBRARY_PATH")}
+        if not run(["../sol_162/fno162.sh", "train", m, w, f"{k:.12g}", str(seed)], f[:-4] + "_ckpt.mat", "/bin/bash", env): return False
+        if not os.path.exists(f): raise RuntimeError("MATLAB ended without a result")
+        return True
+    d = folder(kind, tag, k, seed); os.makedirs(d, exist_ok=True); n = ["../sol_162/nets162.py"]
     if not os.path.exists(d + "/model.pt"):
         if not run([*n, "train", kind, "--carried", CARRIED, "--data", DATA, "--lr", tag, "--steps", str(k), "--seed", str(seed), "--out", d], d + "/checkpoint.pt"): return False
     if kind == "unet":

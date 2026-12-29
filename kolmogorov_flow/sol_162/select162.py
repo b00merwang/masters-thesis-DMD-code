@@ -1,7 +1,7 @@
 """Code 162 tuning of the U-Net and the diffusion model with the carried fields: the rule of Codes 157h and 157d again, with their
 starting grid, ladders and 24-hour cap. Learning rate x training steps on the hold-out Q20 of seed-1 networks, extended while the best
 is at an end. The diffusion model's networks are compared at 100 sampling steps (its former choice); 20, 50 and 200 are then
-tried on the chosen network. needs(kind) lists what is missing now, in order; an empty list means that choice162.json is there."""
+tried on the chosen network. The FNO has the rule of Code 157g in three steps (see fno_needs). needs(kind) lists what is missing now, in order; an empty list means that choice162.json is there."""
 import json
 import math
 import os
@@ -36,10 +36,59 @@ def read_score(kind, tag, k, seed=1, sampling=100):
     return v if math.isfinite(v) else math.inf
 
 
+def fno_file(a, p, seed, root=None): return f"{root or ROOT + '/fno/nets'}/net_{a}_p{f'{p:.12g}'.replace('.', 'p')}_s{seed}.mat"
+
+
+def fno_score(a, p, seed=1, root=None):
+    """hold-out Q20 that the training stage saved; inf if the network was over a cap; None if there is no result yet"""
+    f = fno_file(a, p, seed, root)
+    if not os.path.exists(f): return None
+    import h5py
+    with h5py.File(f, "r") as h: return float(h["q"][0, 0])
+
+
+def fno_needs(q=fno_score, say=lambda *a: None):
+    """Code 157g's rule from the same start (modes 32, width 64): A passes over the data 1, 2, 4, 8, 16; B modes 16, 32, 48 x width 32, 64,
+    96; C half, once and twice the passes of A. Every grid grows while its best is at an end. Then seeds 2-5. Returns (missing, choice)."""
+    widths = [8, 16, 32, 64, 96, 128]; name = lambda m, w: f"m{m}_w{w}"
+    twice = lambda v, d: v * 2.0 ** d if v * 2.0 ** d > 0.2499 else None
+    modes = lambda v, d: v + 16 * d if 16 <= v + 16 * d <= 64 else None
+    width = lambda v, d: widths[widths.index(v) + d] if 0 <= widths.index(v) + d < len(widths) else None
+
+    def search(grids, grow, get):
+        while True:
+            combos = [(a, b) for b in grids[1] for a in grids[0]] if len(grids) == 2 else [(a,) for a in grids[0]]
+            res = {c: get(*c) for c in combos}; missing = [c for c in combos if res[c] is None]
+            if missing: return missing, None, None
+            best = min(combos, key=res.get); added = False; assert math.isfinite(res[best]), "no finite setting"
+            for i, g in enumerate(grids):
+                for end, d in ((g[0], -1), (g[-1], 1)):
+                    n = grow[i](best[i], d) if best[i] == end else None
+                    if n is not None and n not in g: grids[i] = sorted(grids[i] + [n]); added = True; break
+            if not added: return [], best, res[best]
+
+    miss, best, v = search([[1.0, 2.0, 4.0, 8.0, 16.0]], [twice], lambda p: q("m32_w64", p))
+    if miss: return [("m32_w64", p, 1) for p, in miss], None
+    pA = best[0]; say(f"A: {pA:g} passes, Q20 {v:.4f}")
+    miss, best, v = search([[16, 32, 48], [32, 64, 96]], [modes, width], lambda m, w: q(name(m, w), pA))
+    if miss: return [(name(*c), pA, 1) for c in miss], None
+    a = name(*best); say(f"B: {a}, Q20 {v:.4f}")
+    miss, best, v = search([[pA / 2, pA, 2 * pA]], [twice], lambda p: q(a, p))
+    if miss: return [(a, p, 1) for p, in miss], None
+    say(f"C: {best[0]:g} passes, Q20 {v:.4f}")
+    return [(a, best[0], s) for s in range(2, NS + 1) if q(a, best[0], s) is None], dict(kind="fno", setting=a, passes=best[0], Q20_seed1=v)
+
+
 def needs(kind):
     """[(kind, learning rate, training steps, seed, sampling steps or 0 for a network that needs no score)]"""
     final = f"{ROOT}/{kind}/choice162.json"
     if os.path.exists(final): return []
+    if kind == "fno":
+        if not os.path.exists(f"{ROOT}/fno/frozen_code_162_fno.txt"): return []          # not ready to train yet
+        missing, choice = fno_needs()
+        if missing: return [("fno", a, p, s, 0) for a, p, s in missing]
+        with open(f"{final}.{os.getpid()}", "w") as f: json.dump({**choice, "models": [fno_file(choice["setting"], choice["passes"], s) for s in range(1, NS + 1)]}, f, indent=1)
+        os.replace(f"{final}.{os.getpid()}", final); return []
     rates, lengths = list(LR0), list(K0)
     while True:
         grid = [(t, k) for k in sorted(lengths, reverse=True) for t in rates if not over_cap(k)]; q = {g: score(kind, *g) for g in grid}
@@ -63,4 +112,4 @@ def needs(kind):
 
 
 if __name__ == "__main__":
-    for kind in ("unet", "diffusion"): print(kind, needs(kind) or "chosen")
+    for kind in ("unet", "diffusion", "fno"): print(kind, needs(kind) or ("chosen" if os.path.exists(f"{ROOT}/{kind}/choice162.json") else "not ready"))

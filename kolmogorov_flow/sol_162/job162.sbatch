@@ -4,14 +4,20 @@
 #SBATCH -q public
 #SBATCH --gres=gpu:a100:1
 #SBATCH -c 8
-#SBATCH --mem=80G
+#SBATCH --mem=100G
 #SBATCH -t 0-04:00:00
 #SBATCH -o /scratch/bhwang10/k154/log_162_%x_%j.out
 # PROTOCOL_162, U-Net and diffusion model. DO=prep: dry run, inputs for all training samples, checks, freeze, then the first
 # jobs. DO=work: one GPU job that works on one network after the other (worker162.py).
 C=/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow; O=/scratch/bhwang10/k154/drive_mirror/long_162
-cd $C/sol_diffusion; source env.sh; set -e; mkdir -p $O; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+cd $C/sol_diffusion; source env.sh; set -e; mkdir -p $O; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || echo "no GPU"
 N="python ../sol_162/nets162.py"; T=kf128_trainval.h5; P=$O/kf128_carried.h5; F=$O/frozen_code_162.txt
+if [ "$DO" = fnoprep ]; then                                                             # on a CPU node, after prep: check of the MATLAB fields, statistics, freeze
+  G=$O/fno; mkdir -p $G; [ -f $G/reference.h5 ] || python ../sol_162/physics162.py --data $T --out $G/reference.h5 --reference $(python -c "import json; print(json.load(open('$O/kf128_carried.json'))['passes'])")
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH bash ../sol_162/fno162.sh prep; [ -f $G/prep_162.mat ]
+  cd ..; sha256sum $PWD/kolmogorov_flow_162_fno.m $PWD/sol_162/carried162.m $PWD/sol_162/fno162.sh > $G/tmp.txt; mv $G/tmp.txt $G/frozen_code_162_fno.txt; cd sol_diffusion
+  python -c "import sys; sys.path.insert(0, '../sol_162'); import worker162 as w; w.more_jobs(0)"; echo "fnoprep done"; exit
+fi
 if [ "$DO" = work ]; then sha256sum -c --quiet $F; python ../sol_162/worker162.py; exit; fi
 D=$O/dry_$SLURM_JOB_ID; mkdir -p $D
 python ../sol_162/physics162.py --data $T --out $D/carried.h5 --dry; $N check - --carried $D/carried.h5 --data $T
