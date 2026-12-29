@@ -11,7 +11,7 @@ import time
 from select162 import ROOT, fno_file, folder, needs, score
 
 KINDS, MOST = ("reservoir", "unet", "diffusion", "fno"), int(os.environ.get("MOST", 6))
-JOB, GPU = os.environ["SLURM_JOB_ID"], os.environ.get("GPU", "a100")
+JOB = os.environ["SLURM_JOB_ID"]
 END = time.time() + 60 * float(os.environ.get("MINUTES", 232))       # of a 4-hour job
 LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_trainval.h5"
 
@@ -97,10 +97,8 @@ def work(t):
 def more_jobs(leaving):
     """as many jobs as there are networks to work on, at most MOST"""
     have = len(queue("-n", "kf162_work", "-o", "%A")) - leaving; want = min(MOST, len(open_tasks()))
-    types = os.environ.get("TYPES", "h100 a100").split()
-    for i in range(max(0, want - have)):
-        g = types[(have + i) % len(types)]
-        print("new job", subprocess.run(["sbatch", "--parsable", f"--gres=gpu:{g}:1", f"--export=ALL,DO=work,GPU={g}", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), g, flush=True)
+    for _ in range(max(0, want - have)):
+        print("new job", subprocess.run(["sbatch", "--parsable", "--gres=gpu:1", "--constraint=a100_80|h100", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), flush=True)
 
 
 if __name__ == "__main__":

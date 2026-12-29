@@ -30,4 +30,4 @@ $N forecast diffusion --carried $D/carried.h5 --model $D/diffusion/model.pt --da
 $N check - --carried $P --data $T
 [ -f $F ] || sha256sum ../sol_162/*.py ../sol_159/local_edmd.py select157.py train157.py train157h.py data.py model.py forecast.py forecast157.py forecast157h.py forecast157_resume.py > $F
 sha256sum -c $F; echo "prep done"
-for G in h100 a100 h100 a100; do sbatch --parsable --gres=gpu:$G:1 --export=ALL,DO=work,GPU=$G $C/sol_162/job162.sbatch; done
+for _ in 1 2 3 4; do sbatch --parsable --gres=gpu:1 --constraint="a100_80|h100" --export=ALL,DO=work $C/sol_162/job162.sbatch; done
