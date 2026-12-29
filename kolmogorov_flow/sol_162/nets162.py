@@ -66,9 +66,10 @@ def sample(self, cond, *a, **k): return plain_sample(self, complete(cond), *a, *
 def check():
     runs = data.load_runs(DATA, [15]); runs = {15: tuple(x[:120] for x in runs[15])}; ds = WithPhysics(runs, data.load_stats(DATA)); worst = 0
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    for j in (0, 40, 100):
+    for j in (0, len(ds) // 2, len(ds) - 1):
         c = ds[j][0][None].to(dev); live = complete(c[:, :4]); worst = max(worst, float((live - c).abs().max() / c[:, 4:].abs().max()))
-        t = ds[j][1].to(dev); print(f"sample {j}: distance of the carried vorticity (start of path) from the true change {float((c[0, 2 * START:2 * START + 2] - t).norm() / t.norm()):.4f}")
+        t = ds[j][1].to(dev); far = float((c[0, 4 + 2 * START:6 + 2 * START] - t).norm() / t.norm())
+        print(f"sample {j}: distance of the carried vorticity (start of path) from the true change {far:.4f}"); assert far < 0.5, "the carried field is not a guess of the next save"
     print(f"stored against made on the spot: {worst:.1e} of the largest entry"); assert worst < 2e-3
 
 
