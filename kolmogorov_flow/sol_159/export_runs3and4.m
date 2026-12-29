@@ -1,7 +1,7 @@
 % Runs 3 and 4 (old test runs, read by many earlier codes; not training, hold-out or sealed) at 128 x 128 for the Code 159 pilot.
 maxNumCompThreads(3); root = fullfile(userpath,'drive_mirror'); addpath(fullfile(userpath,'masters-thesis-DMD','diablo_matlab')); T0 = tic;
 dop = diablo_operators(diablo_config('case1')); L = load(fullfile(root,'long_71','long_71_bases.mat'),'steps'); steps = L.steps; ng = 128; batch = 50;
-f = 'C:\Users\mini\Documents\MATLAB\tmp159\kf128_runs3and4.h5'; assert(~isfile(f));
+f = fullfile(root,'kf128_runs3and4.h5'); assert(~isfile(f));
 for i = [3 4]
     s = steps{i}; n = numel(s); V = zeros(ng,ng,2,n,'single'); fe = zeros(1,n);
     for a = 1:batch:n, c = a:min(a+batch-1,n); Q = readQ(root,i,s(c),dop); fe(c) = sum(Q.^2,1); V(:,:,:,c) = single(downsample(Q,ng)); end
