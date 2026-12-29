@@ -17,7 +17,7 @@ lamR = lits(-12:-3); lamRc = [1e-15 10]; lamAll = lits(-15:1); Nr1 = 5000; NrB0 
 rho0 = [0 0.5 0.8 1.1]; rhoMax = 1.5; sig0 = 10.^[-1 -0.5 0]; leak0 = [0.3 0.6 1]; maxExt = 2;
 if DRY, Nr1 = 60; NrB0 = [60 120 240]; NrLo = 30; NrMax = 480; rho0 = [0 0.8]; sig0 = 10.^[-0.5 0]; leak0 = 1; NSr = 2; NS = 2; wu = 5; end
 D = coordinates(cf,r,TRN,HO,H,wu); D.gpu = gpu; J = jsondecode(fileread(fullfile(root,'long_162','kf128_carried.json'))); if DRY, J.passes = 1; end
-D = withPhysics(D,fullfile(out,'inputs_162.mat'),J.passes,DRY); fprintf('inputs ready: %d state coordinates and %d of the carried fields, GPU %d (%.0f s)\n',r,6*r,gpu,toc(T0));
+D = withPhysics(D,fullfile(out,'inputs_162.mat'),J.passes); fprintf('inputs ready: %d state coordinates and %d of the carried fields, GPU %d (%.0f s)\n',r,6*r,gpu,toc(T0));
 sf = fullfile(out,'state_162.mat'); if isfile(sf), S0 = load(sf,'Cs'); Cm = S0.Cs; fprintf('resuming: %d saved evaluations\n',Cm.Count); else, Cm = containers.Map(); end
 chF = fullfile(out,'choice_162.mat'); needF = fullfile(out,'need_cpu.txt');
 switch MODE
@@ -53,12 +53,12 @@ V = zeros(128*128*2,r,'single'); for f = 1:100:r, c = f:min(f+99,r); I = zeros(r
 e = norm(4*double(V'*V)-eye(r),'fro')/sqrt(r); fprintf('rank-%d basis on the 128 x 128 grid: distance from orthonormal %.1e\n',r,e); assert(e < 0.05,'the basis does not fit on the grid');
 D = struct('r',r,'X',{X},'FE',{C.FE},'m',m,'s',s,'pre0',p,'st',st,'TRN',TRN,'HO',HO,'org',{org},'wu',wu,'V',V);
 end
-function D = withPhysics(D,f,passes,DRY)
+function D = withPhysics(D,f,passes)
 % standardized inputs of every run: state coordinates, then the 6 r coordinates of the carried changes (first save of a run: zeros)
 D.S = struct('passes',passes,'dm',[0 0],'ds',[1 1]); if D.gpu, D.V = gpuArray(D.V); end
-if isfile(f) && ~DRY, L = load(f,'P','passes'); P = L.P; assert(L.passes == passes); else
+if isfile(f), L = load(f,'P','passes'); P = L.P; assert(L.passes == passes); else
     P = cell(1,numel(D.X)); for i = [D.TRN D.HO], x = D.X{i}; P{i} = zeros(6*D.r,size(x,2),'single'); for a = 2:32:size(x,2), c = a:min(a+31,size(x,2)); P{i}(:,c) = gather(carriedCoords(x(:,c-1),x(:,c),D)); end, end
-    if ~DRY, tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'P','passes','-v7.3','-nocompression'); movefile(tmp,f,'f'); end
+    tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'P','passes','-v7.3','-nocompression'); movefile(tmp,f,'f');
 end
 n = 0; a = 0; b = 0; for i = D.TRN, q = double(P{i}(:,2:end)); n = n+size(q,2); a = a+sum(q,2); b = b+sum(q.^2,2); end; D.mp = a/n; D.sp = sqrt(max(b/n-D.mp.^2,0)); D.sp = max(D.sp,1e-6*max(D.sp));
 D.pre = [D.pre0; D.sp/sqrt(mean(D.sp.^2))]; D.U = cell(1,numel(D.X)); for i = [D.TRN D.HO], q = (double(P{i})-D.mp)./D.sp; q(:,1) = 0; D.U{i} = [(D.X{i}-D.m)./D.s; q]; end
@@ -174,7 +174,7 @@ while true
     [lm,o] = sort([v.lam w.lam]); q = [v.q w.q]; v.q = q(o); if isfield(v,'q1'), q1 = [v.q1 w.q1]; v.q1 = q1(o); end; v.lam = lm;
 end
 end
-function w = subLam(v,l), ix = arrayfun(@(x) li(v.lam,x),l); w = struct('q',v.q(ix),'q1',v.q1(ix),'tf',v.tf,'lam',l); end
+function ix = li(g,v), ix = find(abs(log10(g)-log10(v)) < 1e-9,1); assert(~isempty(ix),'value %g not in grid',v); end
 function l = lits(e), l = arrayfun(@(x) str2double(sprintf('1e%d',x)),e); end
 function k = keyOf(v), k = sprintf('%.12g,',v); k = k(1:end-1); end
 function C = allCombos(G)
