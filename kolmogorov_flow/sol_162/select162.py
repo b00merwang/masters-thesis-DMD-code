@@ -83,6 +83,11 @@ def needs(kind):
     """[(kind, learning rate, training steps, seed, sampling steps or 0 for a network that needs no score)]"""
     final = f"{ROOT}/{kind}/choice162.json"
     if os.path.exists(final): return []
+    if kind == "reservoir":                                          # its rule is in kolmogorov_flow_162_reservoir.m; one job at a time
+        d = f"{ROOT}/reservoir"; there = lambda n: os.path.exists(f"{d}/{n}")
+        if not there("frozen_code_162_reservoir.txt") or there("need_cpu.txt") or there("done.txt"): return []
+        if not there("choice_162.mat"): return [(kind, "run", 0, 1, 0)]
+        return ([(kind, "final", 0, s, 0) for s in range(1, NS + 1) if not there(f"final_seed{s}.mat")] or [(kind, "finish", 0, 1, 0)])[:1]
     if kind == "fno":
         if not os.path.exists(f"{ROOT}/fno/frozen_code_162_fno.txt"): return []          # not ready to train yet
         missing, choice = fno_needs()
@@ -112,4 +117,4 @@ def needs(kind):
 
 
 if __name__ == "__main__":
-    for kind in ("unet", "diffusion", "fno"): print(kind, needs(kind) or ("chosen" if os.path.exists(f"{ROOT}/{kind}/choice162.json") else "not ready"))
+    for kind in ("unet", "diffusion", "fno", "reservoir"): print(kind, needs(kind) or ("chosen" if os.path.exists(f"{ROOT}/{kind}/choice162.json") else "not ready"))

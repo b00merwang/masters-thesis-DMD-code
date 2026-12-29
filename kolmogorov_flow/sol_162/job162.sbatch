@@ -15,7 +15,8 @@ N="python ../sol_162/nets162.py"; T=kf128_trainval.h5; P=$O/kf128_carried.h5; F=
 if [ "$DO" = fnoprep ]; then                                                             # on a CPU node, after prep: check of the MATLAB fields, statistics, freeze
   G=$O/fno; mkdir -p $G; [ -f $G/reference.h5 ] || python ../sol_162/physics162.py --data $T --out $G/reference.h5 --reference $(python -c "import json; print(json.load(open('$O/kf128_carried.json'))['passes'])")
   env -u LD_PRELOAD -u LD_LIBRARY_PATH bash ../sol_162/fno162.sh prep; [ -f $G/prep_162.mat ]
-  cd ..; sha256sum $PWD/kolmogorov_flow_162_fno.m $PWD/sol_162/carried162.m $PWD/sol_162/fno162.sh > $G/tmp.txt; mv $G/tmp.txt $G/frozen_code_162_fno.txt; cd sol_diffusion
+  cd ..; sha256sum $PWD/kolmogorov_flow_162_fno.m $PWD/sol_162/carried162.m $PWD/sol_162/fno162.sh > $G/tmp.txt; mv $G/tmp.txt $G/frozen_code_162_fno.txt
+  mkdir -p $O/reservoir; sha256sum $PWD/kolmogorov_flow_162_reservoir.m $PWD/sol_162/carried162.m $PWD/sol_162/reservoir162.sh > $O/reservoir/tmp.txt; mv $O/reservoir/tmp.txt $O/reservoir/frozen_code_162_reservoir.txt; cd sol_diffusion
   python -c "import sys; sys.path.insert(0, '../sol_162'); import worker162 as w; w.more_jobs(0)"; echo "fnoprep done"; exit
 fi
 if [ "$DO" = work ]; then sha256sum -c --quiet $F; python ../sol_162/worker162.py; exit; fi

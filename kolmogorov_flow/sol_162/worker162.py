@@ -10,7 +10,7 @@ import time
 
 from select162 import ROOT, fno_file, folder, needs, score
 
-KINDS, MOST = ("unet", "diffusion", "fno"), int(os.environ.get("MOST", 6))
+KINDS, MOST = ("reservoir", "unet", "diffusion", "fno"), int(os.environ.get("MOST", 6))
 JOB, GPU = os.environ["SLURM_JOB_ID"], os.environ.get("GPU", "a100")
 END = time.time() + 60 * float(os.environ.get("MINUTES", 232))       # of a 4-hour job
 LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_trainval.h5"
@@ -74,8 +74,13 @@ def run(args, checkpoint=None, program=None, env=None):
 
 def work(t):
     kind, tag, k, seed, sampling = t
-    if kind == "fno":                                                # MATLAB, without the libraries of the Python environment
-        f = fno_file(tag, k, seed); m, w = tag[1:].split("_w"); env = {n: v for n, v in os.environ.items() if n not in ("LD_PRELOAD", "LD_LIBRARY_PATH")}
+    env = {n: v for n, v in os.environ.items() if n not in ("LD_PRELOAD", "LD_LIBRARY_PATH")}           # for MATLAB
+    if kind == "reservoir":
+        o = f"{ROOT}/reservoir"; ok = run(["../sol_162/reservoir162.sh", tag, str(seed)], f"{o}/state_162.mat", "/bin/bash", env)
+        if ok and tag == "finish": open(o + "/done.txt", "w").close()
+        return ok
+    if kind == "fno":
+        f = fno_file(tag, k, seed); m, w = tag[1:].split("_w")
         if not run(["../sol_162/fno162.sh", "train", m, w, f"{k:.12g}", str(seed)], f[:-4] + "_ckpt.mat", "/bin/bash", env): return False
         if not os.path.exists(f): raise RuntimeError("MATLAB ended without a result")
         return True
