@@ -4,6 +4,7 @@ the condition is longer. Run from the folder sol_diffusion:
     python ../sol_162/nets162.py train   unet|diffusion --carried FILE [options of train157.py]
     python ../sol_162/nets162.py forecast unet      --carried FILE [options of forecast157h.py]
     python ../sol_162/nets162.py forecast diffusion --carried FILE [options of forecast157_resume.py]
+    python ../sol_162/nets162.py select   diffusion --carried FILE [options of forecast.py]      hold-out score, can be stopped and continued
     python ../sol_162/nets162.py check - --carried FILE --data FILE      stored inputs against inputs made on the spot"""
 import json
 import os
@@ -86,4 +87,7 @@ if __name__ == "__main__":
     else:
         import forecast157
         forecast157.UNet = UNet
+        if task == "select":                                         # Code 157d's hold-out score through the same resuming sampler
+            import forecast
+            forecast.UNet = UNet; forecast157.main = forecast.main
         runpy.run_path("forecast157_resume.py", run_name="__main__")

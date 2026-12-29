@@ -1,0 +1,111 @@
+"""Code 162: one GPU job. It works on one network after the other until its time is over, so the GPU is never idle, and there are never
+more jobs than networks to work on. A network belongs to one job at a time (a folder in locks/). Training continues from its last
+checkpoint; near the end of the job it is stopped right after a checkpoint, so no computing is lost.
+Usage, from the folder sol_diffusion: python ../sol_162/worker162.py     (submitted by job162.sbatch and by itself)"""
+import os
+import signal
+import subprocess
+import sys
+import time
+
+from select162 import ROOT, folder, needs, score
+
+KINDS, MOST = ("unet", "diffusion"), int(os.environ.get("MOST", 4))
+JOB, GPU = os.environ["SLURM_JOB_ID"], os.environ.get("GPU", "a100")
+END = time.time() + 60 * float(os.environ.get("MINUTES", 232))       # of a 4-hour job
+LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_trainval.h5"
+
+
+def queue(*a): return subprocess.run(["squeue", "-h", "-u", os.environ["USER"], *a], capture_output=True, text=True, check=True).stdout.split()
+def name(t): return f"{t[0]}_lr{t[1]}_{t[2]}_s{t[3]}"
+
+
+def open_tasks():
+    """what is needed, one entry per network, the two kinds in turn"""
+    lists = []
+    for kind in KINDS:
+        seen = {}
+        for t in needs(kind): seen.setdefault(name(t), t)
+        lists.append(list(seen.values()))
+    return [l[i] for i in range(max(map(len, lists))) for l in lists if i < len(l)]
+
+
+def owner(t):
+    try: return open(f"{LOCKS}/{name(t)}/job").read().strip()
+    except FileNotFoundError: return None
+
+
+def claim():
+    alive = queue("-t", "R", "-o", "%A")
+    for t in open_tasks():
+        d = f"{LOCKS}/{name(t)}"
+        if os.path.isdir(d):
+            j = owner(t)
+            if j in alive or (j is None and time.time() - os.path.getmtime(d) < 120): continue
+            try: os.rename(d, f"{LOCKS}/old_{name(t)}_{JOB}_{time.time_ns()}")
+            except OSError: continue
+        try: os.mkdir(d)
+        except FileExistsError: continue
+        with open(d + "/job", "w") as f: f.write(JOB)
+        return t
+
+
+def release(t): os.rename(f"{LOCKS}/{name(t)}", f"{LOCKS}/old_{name(t)}_{JOB}_{time.time_ns()}")
+
+
+def run(args, checkpoint=None):
+    """True if the command finished; False if the time was over"""
+    p = subprocess.Popen([sys.executable, *args], start_new_session=True); last, gap = None, 1900.0
+    stamp = lambda: os.path.getmtime(checkpoint) if checkpoint and os.path.exists(checkpoint) else None
+    last = stamp()
+    while p.poll() is None:
+        time.sleep(10); now = stamp(); left = END - time.time(); fresh = now is not None and now != last
+        if fresh:
+            if last is not None and now - last < 7200: gap = 1.05 * (now - last)
+            last = now
+        if left < 0 or (fresh and left < gap):
+            os.killpg(p.pid, signal.SIGTERM)
+            try: p.wait(60)
+            except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); p.wait()
+            print(f"stopped with {left / 60:.0f} minutes left", flush=True); return False
+    if p.returncode: raise RuntimeError(f"{args} ended with code {p.returncode}")
+    return True
+
+
+def work(t):
+    kind, tag, k, seed, sampling = t; d = folder(kind, tag, k, seed); os.makedirs(d, exist_ok=True); n = ["../sol_162/nets162.py"]
+    if not os.path.exists(d + "/model.pt"):
+        if not run([*n, "train", kind, "--carried", CARRIED, "--data", DATA, "--lr", tag, "--steps", str(k), "--seed", str(seed), "--out", d], d + "/checkpoint.pt"): return False
+    if kind == "unet":
+        return all(run([*n, "forecast", kind, "--carried", CARRIED, "--models", d + "/model.pt", "--data", DATA, "--run", str(r), "--scores_only", "--out", f"{d}/holdout_run{r}"]) for r in (8, 9))
+    if sampling and score(kind, tag, k, seed, sampling) is None:
+        return run([*n, "select", kind, "--carried", CARRIED, "--model", d + "/model.pt", "--data", DATA, "--split", "holdout", "--steps", str(sampling), "--out", f"{d}/select_s{sampling}.json"])
+    return True
+
+
+def more_jobs(leaving):
+    """as many jobs as there are networks to work on, at most MOST"""
+    have = len(queue("-n", "kf162_work", "-o", "%A")) - leaving; want = min(MOST, len(open_tasks()))
+    types = os.environ.get("TYPES", "h100 a100").split()
+    for i in range(max(0, want - have)):
+        g = types[(have + i) % len(types)]
+        print("new job", subprocess.run(["sbatch", "--parsable", f"--gres=gpu:{g}:1", f"--export=ALL,DO=work,GPU={g}", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), g, flush=True)
+
+
+if __name__ == "__main__":
+    os.makedirs(LOCKS, exist_ok=True); leaving = 1
+    try:
+        while END - time.time() > 2700:
+            t = claim()
+            if t is None: print("no free network left", flush=True); break
+            print(f"--- {name(t)}, sampling {t[4]}, {(END - time.time()) / 60:.0f} minutes left", flush=True)
+            try: finished = work(t)
+            except RuntimeError as e:
+                with open(f"{ROOT}/failed.txt", "a") as f: f.write(f"{name(t)} job {JOB}: {e}\n")
+                if sum(l.startswith(name(t) + " ") for l in open(f"{ROOT}/failed.txt")) >= 3: leaving = None; raise SystemExit(f"STOP: {name(t)} failed three times")
+                raise
+            finally: release(t)
+            if not finished: break
+            more_jobs(0)
+    finally:
+        if leaving: more_jobs(1)
