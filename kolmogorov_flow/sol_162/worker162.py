@@ -12,7 +12,8 @@ from select162 import ROOT, fno_file, folder, needs, score
 
 KINDS, MOST = ("reservoir", "unet", "diffusion", "fno"), int(os.environ.get("MOST", 6))
 JOB = os.environ["SLURM_JOB_ID"]
-END = time.time() + 60 * float(os.environ.get("MINUTES", 232))       # of a 4-hour job
+LONG, SHORT = 240, 150                                               # minutes: short jobs fit into gaps of the queue
+END = float(os.environ.get("SLURM_JOB_END_TIME", time.time() + 60 * SHORT)) - 480
 LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_trainval.h5"
 
 
@@ -38,6 +39,7 @@ def owner(t):
 def claim():
     alive = queue("-t", "R", "-o", "%A")
     for t in open_tasks():
+        if t[0] == "reservoir" and END - time.time() < 10800: continue                                  # its largest single steps need a long job
         d = f"{LOCKS}/{name(t)}"
         if os.path.isdir(d):
             j = owner(t)
@@ -98,7 +100,8 @@ def more_jobs(leaving):
     """as many jobs as there are networks to work on, at most MOST"""
     have = len(queue("-n", "kf162_work", "-o", "%A")) - leaving; want = min(MOST, len(open_tasks()))
     for _ in range(max(0, want - have)):
-        print("new job", subprocess.run(["sbatch", "--parsable", "--gres=gpu:1", "--constraint=a100_80|h100", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), flush=True)
+        long = [x for x in queue("-n", "kf162_work", "-t", "PD", "-o", "%l") if x == "4:00:00"]              # one long job always waits
+        print("new job", subprocess.run(["sbatch", "--parsable", "--gres=gpu:1", "--constraint=a100_80|h100", f"--time={SHORT if long else LONG}", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), flush=True)
 
 
 if __name__ == "__main__":
