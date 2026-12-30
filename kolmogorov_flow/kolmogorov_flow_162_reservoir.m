@@ -32,7 +32,7 @@ case 'plan'
     fprintf('step 1: %d settings done, %d to do\n',Cm.Count,size(todo,1));
 case 'one'
     w = str2double(strsplit(getenv('C162_V'),',')); assert(numel(w) == 3 && all(isfinite(w))); key = sprintf('A|%s',keyOf(w)); g = fullfile(out,'evals'); if ~isfolder(g), mkdir(g); end
-    if isKey(Cm,key), fprintf('%s is done\n',key); return; end; v = struct('key',key,'res',evalOne([Nr1 w],lamAll,lamR,lamRc,D)); saveAtomic(fullfile(g,sprintf('A_%s.mat',strrep(keyOf(w),',','_'))),v);
+    if isKey(Cm,key), fprintf('%s is done\n',key); return; end; n = strrep(keyOf(w),',','_'); v = struct('key',key,'res',evalOne([Nr1 w],lamAll,lamR,lamRc,D,fullfile(g,sprintf('part_%s.mat',n)))); saveAtomic(fullfile(g,sprintf('A_%s.mat',n)),v);
 case 'run'
     [g1,R1] = gridSearch({rho0,sig0,leak0},ext,@(v) cached(Cm,sprintf('A|%s',keyOf(v)),@() evalOne([Nr1 v],lamAll,lamR,lamRc,D),sf)); [q1,v1,l1] = bestCombo(g1,R1); assert(isfinite(q1),'step 1: no finite setting');
     logs = {sprintf('step 1 (seed 1, %d nodes): rho %s x sigma %s x leak %s -> rho %g, sigma %.3g, leak %g, ridge %g, hold-out Q20 %.4f',Nr1,mat2str(g1{1}),mat2str(g1{2},3),mat2str(g1{3},3),v1,l1,q1)}; fprintf('%s (%.0f s)\n',logs{end},toc(T0));
@@ -128,11 +128,17 @@ for h = 1:H
 end
 end
 function a = dev(a,gpu), if gpu, a = gpuArray(a); end, end
-function v = evalOne(vv,lamAll,lamR,lamRc,D)
+function v = evalOne(vv,lamAll,lamR,lamRc,D,pf)
 % step 1: one seed; one fit covers the whole ridge range, forecasts are made for the values that the ridge rule asks for
 tic; E = esnMake(vv(1),vv(2),vv(3),vv(4),7*D.r,D.pre,1); K = esnFit(E,D.U(D.TRN),lamAll,D.wu,D.r,D.gpu); tf = toc;
-v = lamExtend(@(l) struct('q',arrayfun(@(x) scoreOf(K{li(lamAll,x)},E,D),l),'lam',l),lamR,lamRc); v.tf = tf;
+one = @(x) scoreOf(K{li(lamAll,x)},E,D); if nargin > 5, one = @(x) partScore(pf,x,one); end   % with a file: every score is saved, a stopped job goes on
+v = lamExtend(@(l) struct('q',arrayfun(one,l),'lam',l),lamR,lamRc); v.tf = tf;
 fprintf('   %d nodes, rho %g, sigma %.3g, leak %g: ridge %s, Q20 %s (fit %.0f s, all %.0f s)\n',vv,mat2str(v.lam),mat2str(v.q,4),tf,toc);
+end
+function q = partScore(pf,x,fn)
+v = zeros(0,2); if isfile(pf), L = load(pf,'v'); v = L.v; end
+i = find(abs(log10(v(:,1))-log10(x)) < 1e-9,1); if ~isempty(i), q = v(i,2); return; end
+q = fn(x); v(end+1,:) = [x q]; saveAtomic(pf,v); fprintf('      ridge %g: Q20 %.4f\n',x,q);
 end
 function q = scoreOf(K,E,D)
 q = Inf; if isempty(K) || ~all(isfinite(K(:))), return; end; Y = cell(1,numel(D.X)); for i = D.HO, Y{i} = esnFore(K,E,D,i,20); end; q = hoQ(Y,D.X,D.FE,D.m,D.s,D.HO,D.org,20); if ~isfinite(q), q = Inf; end
