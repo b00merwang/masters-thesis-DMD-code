@@ -6,6 +6,8 @@
 % doubled up to the 480 GB memory cap; 5 seeds of the final setting. Runs, ridge range, warm-up, clipping and score are the same.
 % Stages (C162_MODE): 'run' (inputs, steps 1 and 2; every evaluation is saved, so it can be stopped at any time), 'final' (one seed, C162_SEED),
 % 'finish' (average of the 5 seeds). Sizes above C162_MAXN nodes are left to a job with more memory (need_cpu.txt). No test run is read here.
+% Step 1 on CPU nodes, many small jobs side by side (step1_162.sbatch): 'inputs' (the carried fields of run C162_SEED), 'one' (one setting,
+% C162_V, by the same function), 'plan' (lists the settings that step 1 still needs in todo_A.txt; an empty list means that step 1 is complete).
 % Dry run (C162_DRY=1): a small rank and tiny reservoirs on a given coordinate file.
 clear; clc;
 root = fullfile(userpath,'drive_mirror'); addpath(fullfile(fileparts(mfilename('fullpath')),'sol_162'));
@@ -17,12 +19,21 @@ lamR = lits(-12:-3); lamRc = [1e-15 10]; lamAll = lits(-15:1); Nr1 = 5000; NrB0 
 rho0 = [0 0.5 0.8 1.1]; rhoMax = 1.5; sig0 = 10.^[-1 -0.5 0]; leak0 = [0.3 0.6 1]; maxExt = 2;
 if DRY, Nr1 = 60; NrB0 = [60 120 240]; NrLo = 30; NrMax = 480; rho0 = [0 0.8]; sig0 = 10.^[-0.5 0]; leak0 = 1; NSr = 2; NS = 2; wu = 5; end
 D = coordinates(cf,r,TRN,HO,H,wu); D.gpu = gpu; J = jsondecode(fileread(fullfile(root,'long_162','kf128_carried.json'))); if DRY, J.passes = 1; end
+if strcmp(MODE,'inputs'), i = str2double(getenv('C162_SEED')); g = fullfile(out,'inputs'); if ~isfolder(g), mkdir(g); end; D.S = struct('passes',J.passes,'dm',[0 0],'ds',[1 1]); if gpu, D.V = gpuArray(D.V); end
+    v = struct('P',carriedRun(D,i),'passes',J.passes); saveAtomic(fullfile(g,sprintf('run_%d.mat',i)),v); fprintf('carried fields of run %d: %d saves (%.0f s)\n',i,size(v.P,2),toc(T0)); return; end
 D = withPhysics(D,fullfile(out,'inputs_162.mat'),J.passes); fprintf('inputs ready: %d state coordinates and %d of the carried fields, GPU %d (%.0f s)\n',r,6*r,gpu,toc(T0));
 sf = fullfile(out,'state_162.mat'); if isfile(sf), S0 = load(sf,'Cs'); Cm = S0.Cs; fprintf('resuming: %d saved evaluations\n',Cm.Count); else, Cm = containers.Map(); end
+for d = dir(fullfile(out,'evals','A_*.mat'))', L = load(fullfile(d.folder,d.name),'v'); if ~isKey(Cm,L.v.key), Cm(L.v.key) = L.v.res; end, end
 chF = fullfile(out,'choice_162.mat'); needF = fullfile(out,'need_cpu.txt');
+ext = {@(v,dr) extRho(v,dr,rhoMax), @(v,dr) extHalf(v,dr,sig0,maxExt), @(v,dr) extLeak(v,dr)};
 switch MODE
+case 'plan'
+    todo = gridNeeds({rho0,sig0,leak0},ext,Cm); f = fullfile(out,'todo_A.txt'); fid = fopen([f '.tmp'],'w'); fprintf(fid,'%.17g,%.17g,%.17g\n',todo'); fclose(fid); movefile([f '.tmp'],f,'f');
+    fprintf('step 1: %d settings done, %d to do\n',Cm.Count,size(todo,1));
+case 'one'
+    w = str2double(strsplit(getenv('C162_V'),',')); assert(numel(w) == 3 && all(isfinite(w))); key = sprintf('A|%s',keyOf(w)); g = fullfile(out,'evals'); if ~isfolder(g), mkdir(g); end
+    if isKey(Cm,key), fprintf('%s is done\n',key); return; end; v = struct('key',key,'res',evalOne([Nr1 w],lamAll,lamR,lamRc,D)); saveAtomic(fullfile(g,sprintf('A_%s.mat',strrep(keyOf(w),',','_'))),v);
 case 'run'
-    ext = {@(v,dr) extRho(v,dr,rhoMax), @(v,dr) extHalf(v,dr,sig0,maxExt), @(v,dr) extLeak(v,dr)};
     [g1,R1] = gridSearch({rho0,sig0,leak0},ext,@(v) cached(Cm,sprintf('A|%s',keyOf(v)),@() evalOne([Nr1 v],lamAll,lamR,lamRc,D),sf)); [q1,v1,l1] = bestCombo(g1,R1); assert(isfinite(q1),'step 1: no finite setting');
     logs = {sprintf('step 1 (seed 1, %d nodes): rho %s x sigma %s x leak %s -> rho %g, sigma %.3g, leak %g, ridge %g, hold-out Q20 %.4f',Nr1,mat2str(g1{1}),mat2str(g1{2},3),mat2str(g1{3},3),v1,l1,q1)}; fprintf('%s (%.0f s)\n',logs{end},toc(T0));
     try
@@ -57,11 +68,15 @@ function D = withPhysics(D,f,passes)
 % standardized inputs of every run: state coordinates, then the 6 r coordinates of the carried changes (first save of a run: zeros)
 D.S = struct('passes',passes,'dm',[0 0],'ds',[1 1]); if D.gpu, D.V = gpuArray(D.V); end
 if isfile(f), L = load(f,'P','passes'); P = L.P; assert(L.passes == passes); else
-    P = cell(1,numel(D.X)); for i = [D.TRN D.HO], x = D.X{i}; P{i} = zeros(6*D.r,size(x,2),'single'); for a = 2:32:size(x,2), c = a:min(a+31,size(x,2)); P{i}(:,c) = gather(carriedCoords(x(:,c-1),x(:,c),D)); end, end
+    P = cell(1,numel(D.X)); g = @(i) fullfile(fileparts(f),'inputs',sprintf('run_%d.mat',i));
+    for i = [D.TRN D.HO], if isfile(g(i)), L = load(g(i),'v'); assert(L.v.passes == passes && size(L.v.P,2) == size(D.X{i},2)); P{i} = L.v.P; else, P{i} = carriedRun(D,i); end, end
     tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'P','passes','-v7.3','-nocompression'); movefile(tmp,f,'f');
 end
 n = 0; a = 0; b = 0; for i = D.TRN, q = double(P{i}(:,2:end)); n = n+size(q,2); a = a+sum(q,2); b = b+sum(q.^2,2); end; D.mp = a/n; D.sp = sqrt(max(b/n-D.mp.^2,0)); D.sp = max(D.sp,1e-6*max(D.sp));
 D.pre = [D.pre0; D.sp/sqrt(mean(D.sp.^2))]; D.U = cell(1,numel(D.X)); for i = [D.TRN D.HO], q = (double(P{i})-D.mp)./D.sp; q(:,1) = 0; D.U{i} = [(D.X{i}-D.m)./D.s; q]; end
+end
+function P = carriedRun(D,i)
+x = D.X{i}; P = zeros(6*D.r,size(x,2),'single'); for a = 2:32:size(x,2), c = a:min(a+31,size(x,2)); P(:,c) = gather(carriedCoords(x(:,c-1),x(:,c),D)); end
 end
 function p = carriedCoords(x0,x1,D)
 B = size(x1,2); f = @(x) reshape(D.V*single(x),128,128,2,B); c = carried162(f(x0),f(x1),D.S); p = reshape(4*(D.V'*reshape(c,[],6*B)),6*D.r,B);
@@ -172,6 +187,20 @@ while true
     elseif a == numel(v.lam) && e(end)+1 <= round(log10(cap(2))), w = fn(lits(e(end)+1));
     else, break; end
     [lm,o] = sort([v.lam w.lam]); q = [v.q w.q]; v.q = q(o); if isfield(v,'q1'), q1 = [v.q1 w.q1]; v.q1 = q1(o); end; v.lam = lm;
+end
+end
+function todo = gridNeeds(G,ext,Cm)
+% the settings without a result in the first round of gridSearch that is not complete
+while true
+    C = allCombos(G); R = containers.Map(); miss = false(size(C,1),1); for c = 1:size(C,1), k = ['A|' keyOf(C(c,:))]; if isKey(Cm,k), R(keyOf(C(c,:))) = Cm(k); else, miss(c) = true; end, end
+    if any(miss), todo = C(miss,:); return; end
+    [~,bv] = bestCombo(G,R); added = false;
+    for dm = 1:numel(G), v = G{dm};
+        if bv(dm) == v(1), nv = ext{dm}(v(1),-1); if ~isnan(nv), G{dm} = [nv v]; added = true; end
+        elseif bv(dm) == v(end), nv = ext{dm}(v(end),1); if ~isnan(nv), G{dm} = [v nv]; added = true; end
+        end
+    end
+    if ~added, todo = zeros(0,3); return; end
 end
 end
 function ix = li(g,v), ix = find(abs(log10(g)-log10(v)) < 1e-9,1); assert(~isempty(ix),'value %g not in grid',v); end
