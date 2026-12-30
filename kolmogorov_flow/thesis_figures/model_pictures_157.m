@@ -71,6 +71,8 @@ for t = 1:numel(bas.blocks)
     if b.real_mode, F(:,b.f,:) = reshape(b.U*C(b.rows,:),512,1,n);
     else, m = b.m; f = b.U*((C(b.rows(1:m),:)+1i*C(b.rows(m+(1:m)),:))/sqrt(2)); F(:,b.f,:) = reshape(f,512,1,n); F(:,258-b.f,:) = reshape(conj(f),512,1,n); end
 end
+G = permute(reshape(F,256,2,256,n),[1 3 2 4]); Q = reshape(real(ifft(G,[],2))*sqrt(256),[],n);
+end
 function rf = rfMakeT(ty,sc,N,r,pre,seed)
 rng(seed); rf.W = sc*randn(N,r)/sqrt(r); rf.sel = 1:r; rf.pre = pre; rf.type = ty;
 if ty == "cos", rf.b = 2*pi*rand(N,1); elseif ty == "quad", rf.C = randn(N,r)/sqrt(r); rf.b = zeros(N,1); else, rf.b = 2*rand(N,1)-1; end
@@ -83,6 +85,7 @@ switch rf.type
     case "tanh", F = sqrt(1/N)*tanh(rf.W*Z+rf.b);
     case "quad", F = sqrt(1/N)*(rf.W*Z).*(rf.C*Z);
 end
+end
 function Y = rfFore(K,rf,U0,H,st)
 r = size(K,1); no = size(U0,2); Y = zeros(r,H,no); u = U0;
 for h = 1:H, u = K*[u; rfFeat(u,rf)]; u = min(max(u,st.lo),st.hi); Y(:,h,:) = reshape(u,r,1,no); end
@@ -94,17 +97,20 @@ for h = 1:H
     s = K*[hist; rfFeat(u,phi); ones(1,no)]; if noisy, s = s+Ch*randn(800,no); end
     Y(:,h,:) = reshape(s,800,1,no); hist = [s; hist(1:800*(d-1),:)]; u = reshape(Yl(:,h,:),[],no);
 end
+end
 function C = projectQ(Q,bas)
 F = fft(reshape(Q,256,256,2,[]),[],2)/sqrt(256); C = zeros(bas.r,size(Q,2));
 for t = 1:numel(bas.blocks)
     b = bas.blocks{t}; fb = reshape(F(:,b.f,:,:),512,[]);
     if b.real_mode, C(b.rows,:) = b.U'*real(fb); else, c = b.U'*fb; C(b.rows,:) = sqrt(2)*[real(c);imag(c)]; end
 end
+end
 function Q = readQ(root,i,ts,op)
 Q = zeros(2*256*256,numel(ts));
 for j = 1:numel(ts)
     s = diablo_restart('read',fullfile(root,sprintf('long_run_%d',i),sprintf('diablo.saved.%07d',ts(j))));
     Q(:,j) = [reshape(diablo_transform('inverse',s.u_hat,op),[],1); reshape(diablo_transform('inverse',s.w_hat,op),[],1)];
+end
 end
 function s = stepsOf(root,i)
 d = dir(fullfile(root,sprintf('long_run_%d',i),'diablo.saved.*')); s = sort(cellfun(@(x) str2double(x(end-6:end)),{d.name})); s = s(251:end);
@@ -119,6 +125,7 @@ for f = 1:ch:B
     c = f:min(f+ch-1,B); xx = onDev(x(:,:,:,c),cfg);
     for h = 1:H, y = fnoStep(P,xx,M.m,M.depth); if size(xx,3) == 4, xx = cat(3,y,xx(:,:,1:2,:)); else, xx = y; end, Y(:,:,:,c,h) = gather(single(y)); end % 4 channels: two past saves (Code 157g)
 end
+end
 function Y = fnoStep(P,Xin,m,depth)
 [n1,n2,~,B] = size(Xin); x = pw(P.Wl,P.bl,Xin); w = size(x,3); m2 = 2*m; [A1r,A1i,B1r,B1i] = dftMats(n1,m); [A2r,A2i,B2r,B2i] = dftMats(n2,m);
 for l = 1:depth
@@ -130,6 +137,8 @@ for l = 1:depth
     Y2r = reshape(Yr,m2,[]); Y2i = reshape(Yi,m2,[]); Zr = reshape(B1r*Y2r-B1i*Y2i,n1,m2,[]); Zi = reshape(B1r*Y2i+B1i*Y2r,n1,m2,[]);
     xs = reshape(pagemtimes(Zr,B2r.')-pagemtimes(Zi,B2i.'),n1,n2,w,B);
     x = xs+pw(P.(sprintf('Wp%d',l)),P.(sprintf('bp%d',l)),x); if l < depth, x = gelu(x); end
+end
+Y = Xin(:,:,1:2,:)+pw(P.W2,P.b2,gelu(pw(P.W1,P.b1,x)));
 end
 function [Ar,Ai,Br,Bi] = dftMats(n,m)
 kk = [0:m-1, n-m:n-1]; a = 0:n-1; E = exp(-2i*pi*(kk(:)*a)/n); Ar = real(E); Ai = imag(E); D = exp(2i*pi*(a(:)*kk)/n)/n; Br = real(D); Bi = imag(D);
@@ -149,6 +158,7 @@ u = Zrun(:,org);
 for h = 1:H
     u = K*[rr; u]; u = min(max(u,st.lo),st.hi); Y(:,h,:) = reshape(u,r,1,no);
     rr = (1-a)*rr+a*tanh(E.W*rr+E.Win*(E.pre.*u)+E.b);
+end
 end
 function Q = upsample(V,k)
 ng = size(V,1); n = size(V,4); F = fft2(double(V)); h = ng/2-1; kk = [1:h+1, ng-h+1:ng]; keep = [1:h+1, k-h+1:k];

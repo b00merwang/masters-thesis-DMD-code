@@ -47,6 +47,8 @@ for j = 1:numel(C.blocks)
     b = C.blocks{j}; n = (2-b.real_mode)*b.m^2;
     C.blocks{j}.indices = next:next+n-1; next = next+n;
 end
+C.q = next-1;
+end
 function p = fitWindow(C,Bw)
 X = Bw(:,1:end-1); Y = Bw(:,2:end); p = zeros(C.q,1);
 for j = 1:numel(C.blocks)
@@ -60,12 +62,14 @@ for j = 1:numel(C.blocks)
     A = ((y*Vv(:,keep))./sd(keep)')*Uu(:,keep)';
     if b.real_mode, p(b.indices) = real(A(:)); else, p(b.indices) = [real(A(:));imag(A(:))]; end
 end
+end
 function A = decode(C,p)
 A = zeros(C.r);
 for j = 1:numel(C.blocks)
     b = C.blocks{j}; m = b.m; v = p(b.indices); re = reshape(v(1:m*m),m,m);
     if b.real_mode, A(b.rows,b.rows) = re;
     else, im = reshape(v(m*m+1:end),m,m); A(b.rows,b.rows) = [re,-im;im,re]; end
+end
 end
 function v = ensembleOut(nets,x)
 v = 0; dx = dlarray(x,"CB");
@@ -87,17 +91,21 @@ for t = 1:numel(bas.blocks)
     if b.real_mode, F(:,b.f,:) = reshape(b.U*C(b.rows,:),512,1,n);
     else, m = b.m; f = b.U*((C(b.rows(1:m),:)+1i*C(b.rows(m+(1:m)),:))/sqrt(2)); F(:,b.f,:) = reshape(f,512,1,n); F(:,258-b.f,:) = reshape(conj(f),512,1,n); end
 end
+G = permute(reshape(F,256,2,256,n),[1 3 2 4]); Q = reshape(real(ifft(G,[],2))*sqrt(256),[],n);
+end
 function C = projectQ(Q,bas)
 F = fft(reshape(Q,256,256,2,[]),[],2)/sqrt(256); C = zeros(bas.r,size(Q,2));
 for t = 1:numel(bas.blocks)
     b = bas.blocks{t}; fb = reshape(F(:,b.f,:,:),512,[]);
     if b.real_mode, C(b.rows,:) = b.U'*real(fb); else, c = b.U'*fb; C(b.rows,:) = sqrt(2)*[real(c);imag(c)]; end
 end
+end
 function Q = readQ(root,i,ts,op)
 Q = zeros(2*256*256,numel(ts));
 for j = 1:numel(ts)
     s = diablo_restart('read',fullfile(root,sprintf('long_run_%d',i),sprintf('diablo.saved.%07d',ts(j))));
     Q(:,j) = [reshape(diablo_transform('inverse',s.u_hat,op),[],1); reshape(diablo_transform('inverse',s.w_hat,op),[],1)];
+end
 end
 function s = stepsOf(root,i)
 d = dir(fullfile(root,sprintf('long_run_%d',i),'diablo.saved.*')); s = sort(cellfun(@(x) str2double(x(end-6:end)),{d.name})); s = s(251:end);
