@@ -16,7 +16,7 @@ start) echo "step 1 runs on CPU nodes" > $O/need_cpu.txt; J=$(go -a 0-9 --export
 inputs) export C162_MODE=inputs; bash $S/reservoir162.sh inputs ${R[$SLURM_ARRAY_TASK_ID]};;
 one) export C162_V=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" $O/todo_A_$N.txt); echo "setting $C162_V"; bash $S/reservoir162.sh one 0;;
 plan) for i in ${R[@]}; do [ -f $O/inputs/run_$i.mat ] || { echo "STOP: no carried fields of run $i"; exit 1; }; done
-  bash $S/reservoir162.sh plan 0 || exit 1; K=$(grep -c . $O/todo_A.txt); [ "$K" -gt 0 ] || { mv $O/need_cpu.txt $O/step1_done.txt; echo "step 1 complete"; exit; }
+  bash $S/reservoir162.sh plan 0 || exit 1; K=$(grep -c "[0-9]" $O/todo_A.txt); [ "$K" -gt 0 ] || { mv $O/need_cpu.txt $O/step1_done.txt; echo "step 1 complete"; exit; }
   [ "$N" -le 12 ] || { echo "STOP: 12 rounds"; exit 1; }; cp $O/todo_A.txt $O/todo_A_$N.txt
   J=$(go -a 0-$((K - 1)) --export=ALL,DO=one,N=$N); go -J kf162_res1plan -t 60 --dependency=afterany:$J --export=ALL,DO=plan,N=$((N + 1));;
 esac
