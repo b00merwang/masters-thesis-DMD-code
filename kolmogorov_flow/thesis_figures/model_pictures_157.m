@@ -13,7 +13,7 @@ A = load(fullfile(dA,'models_157a.mat')); ch = A.ch; r = A.r; nA = numel(A.seeds
 for q = 1:nA
     rf = rfMakeT(ch.type,ch.scale,ch.N,r,A.pre,A.seeds(q)); y = rfFore(A.Ks{q},rf,U(:,2),1,A.st); Y = Y+y/nA;
     if q == 1
-        P = zeros(128,128,3); for j = 1:3, P(:,:,j) = vg(C0(A.selC,rf.W(j,:)'.*A.pre./A.s1)); end, wr('/edmd/patterns',P); f = rfFeat(U(:,2),rf)*sqrt(ch.N); wr('/edmd/features',f(1:1600)); wr('/edmd/K',A.Ks{1}(1:200,1:400));
+        P = zeros(128,128,3); for j = 1:3, P(:,:,j) = vg(C0(A.selC,rf.W(j,:)'.*A.pre./A.s1)); end, wr('/edmd/patterns',P); f = rfFeat(U(:,2),rf)*sqrt(ch.N); wr('/edmd/features',f(1:1600)); wr('/edmd/K',A.Ks{1}(1:200,[1:200 r+(1:200)]));
     end
 end
 [P1,P2] = bothScales(Y,A,U,Ub,2,1,A.chS.d); F1 = C0(A.selC,P1); F2 = C0(A.selC,P2); wr('/edmd/forecast',vg(F1)); wr('/twoscale/forecast',vg(F2)); fprintf('EDMD: error %.4f; two-scale model: error %.4f (%.0f s)\n',er(F1),er(F2),toc(T0));
@@ -24,7 +24,7 @@ wr('/twoscale/nextL',vg(C0(A.selC(A.big),P1(A.big)))); wr('/twoscale/nextS',vg(C
 Cr = load(fullfile(dC,'models_157c.mat')); c = Cr.ch; Xw = projectQ(readQ(root,8,s(o-Cr.wu:o),dop),bt); Ur = (Xw(s1000,:)-Cr.m1)./Cr.s1; Y = 0;
 for q = 1:numel(Cr.seeds)
     E = esnMake(c.Nr,c.rho,c.sigma,c.leak,1000,Cr.pre,Cr.seeds(q)); Y = Y+esnFore(Cr.Ks{q},E,Ur,size(Ur,2),1,Cr.st,Cr.wu)/numel(Cr.seeds);
-    if q == 1, a = tanh(E.Win*(E.pre.*Ur(:,end))+E.b); wr('/reservoir/nodes',a(1:1600)); wr('/reservoir/K',Cr.Ks{1}(1:200,1:400)); fprintf('nonzero weights between nodes: %d\n',nnz(E.W)); end
+    if q == 1, a = tanh(E.Win*(E.pre.*Ur(:,end))+E.b); wr('/reservoir/nodes',a(1:1600)); wr('/reservoir/K',Cr.Ks{1}(1:200,[c.Nr+(1:200) 1:200])); fprintf('nonzero weights between nodes: %d\n',nnz(E.W)); end
 end
 F = C0(s1000,Cr.m1+Cr.s1.*Y); wr('/reservoir/forecast',vg(F)); fprintf('reservoir (%d nodes, rho %g, leak %g): error %.4f (%.0f s)\n',c.Nr,c.rho,c.leak,er(F),toc(T0)); clear Cr E
 %% FNO on the 128 x 128 grid with two past saves
