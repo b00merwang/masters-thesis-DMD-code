@@ -24,9 +24,9 @@ def path(p, steps=20):
         s = 1 - i/steps; a = f(p, s); b = f(p-h/2*a, s-d/2); c = f(p-h/2*b, s-d/2); e = f(p-h*c, s-d); p = p - h/6*(a+2*b+2*c+e); out.append(p.copy())
     return np.array(out)
 z0, x0, m = 86, 47, 8; T = path([[z0], [x0]])[:, :, 0]
-FW, FH, up = 6.5, 3.86, .38; fig = plt.figure(figsize=(FW, FH)); ax = lambda x, y, s: fig.add_axes([x/FW, (y+up)/FH, s/FW, s/FH])
-s, z, w, mid, wx = 1.5, 1.27, .62, 1.48, 3.86
-a0 = ax(.02, mid-s/2+.14, s); a = ax(.16, mid-s/2, s); b = ax(2.14, 1.66, z); c = ax(2.14, .05, z); d = ax(4.97, mid-s/2, s); q = [ax(wx, y, w) for y in (1.90, 1.17, .44)]
+FW, FH, up = 6.5, 4.24, .56; fig = plt.figure(figsize=(FW, FH)); ax = lambda x, y, s: fig.add_axes([x/FW, (y+up)/FH, s/FW, s/FH])
+s, z, w, mid, wx = 1.5, 1.27, .62, 1.6, 3.86
+a0 = ax(.02, mid-s/2+.14, s); a = ax(.16, mid-s/2, s); b = ax(2.14, 1.86, z); c = ax(2.14, .05, z); d = ax(4.97, mid-s/2, s); q = [ax(wx, y, w) for y in (2.02, 1.29, .56)]
 for t, u in ((a0, Wb), (a, Wn), (b, Wn), (c, Wn), (d, Wp)): t.imshow(u, origin="lower", cmap="RdBu_r", vmin=-9, vmax=9, interpolation="nearest")
 for t in (a0, a, b, c, d, *q): t.set_xticks([]); t.set_yticks([])
 for t, name in ((a0, "Flow at $t_{k-1}$ and $t_k$"), (b, "Along the flow"), (c, "Around the point"), (d, "Forecast at $t_{k+1}$"), (q[0], "EDMD matrix $K$:\none block per wave")): t.set_title(name)
@@ -39,14 +39,15 @@ c.quiver(GX, GZ, V[1, 0][GZ, GX], V[1, 1][GZ, GX], color="0.15", scale=30, width
 c.add_patch(Rectangle((x0-6.5, z0-6.5), 13, 13, fill=False, ec="k", lw=1.4, zorder=4))
 F = np.fft.fft2(Wn); XX, ZZ = np.meshgrid(np.arange(n)*dx, np.arange(n)*dx)
 for t, (kz, kx) in zip(q, ((1, 2), (4, 3), (6, -8))): t.imshow(np.cos(kx*XX+kz*ZZ+np.angle(F[kz, kx])), origin="lower", cmap="Greys", vmin=-1.6, vmax=1.6)
-fig.text((wx+w/2)/FW, (.27+up)/FH, "$\\vdots$", ha="center", va="center", fontsize=10)
-fig.add_artist(FancyBboxPatch((2.05/FW, (-.03+up)/FH), 1.45/FW, 3.42/FH, transform=fig.transFigure, boxstyle="square,pad=0", fc="none", ec="0.45", lw=.8))
+fig.text((wx+w/2)/FW, (.39+up)/FH, "$\\vdots$", ha="center", va="center", fontsize=10)
+fig.add_artist(FancyBboxPatch((2.05/FW, (-.19+up)/FH), 1.45/FW, 3.78/FH, transform=fig.transFigure, boxstyle="square,pad=0", fc="none", ec="0.45", lw=.8))
 P = lambda x, y: (x/FW, (y+up)/FH)
 for p, r in (((1.72, mid), (2.03, mid)), ((3.52, mid), (3.82, mid)), ((4.54, mid), (4.92, mid))):
     fig.add_artist(FancyArrowPatch(P(*p), P(*r), transform=fig.transFigure, arrowstyle="-|>", mutation_scale=9, lw=1.1, color="k", shrinkA=0, shrinkB=0))
-fig.text(*P(2.775, 3.3), "Dictionary of features", ha="center", va="center")
-x1, x2, y = 2.775, 4.97+s/2, -.27                                    # the loop of the passes
+fig.text(*P(2.775, 3.5), "Dictionary of features", ha="center", va="center")
+fig.text(*P(2.775, 1.76), "values of $\\omega$, $q$ and $\\psi$", ha="center", va="center"); fig.text(*P(2.775, -.07), "12 POD coordinates", ha="center", va="center")
+x1, x2, y = 2.775, 4.97+s/2, -.44                                    # the loop of the passes
 fig.add_artist(Line2D(*zip(P(x2, mid-s/2-.05), P(x2, y), P(x1, y)), transform=fig.transFigure, color="k", lw=1.1))
-fig.add_artist(FancyArrowPatch(P(x1, y), P(x1, -.04), transform=fig.transFigure, arrowstyle="-|>", mutation_scale=9, lw=1.1, color="k", shrinkA=0, shrinkB=0))
+fig.add_artist(FancyArrowPatch(P(x1, y), P(x1, -.2), transform=fig.transFigure, arrowstyle="-|>", mutation_scale=9, lw=1.1, color="k", shrinkA=0, shrinkB=0))
 fig.text(*P((x1+x2)/2, y+.05), "next pass (three in total)", ha="center", va="bottom")
 fig.savefig(sys.argv[3], bbox_inches="tight", pad_inches=.02, dpi=300)
