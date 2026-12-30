@@ -21,10 +21,13 @@ def queue(*a): return subprocess.run(["squeue", "-h", "-u", os.environ["USER"], 
 def name(t): return f"{t[0]}_{t[1]}_{t[2]:g}_s{t[3]}"
 
 
+def served(kind): return max([os.path.getmtime(f"{LOCKS}/{d}") for d in os.listdir(LOCKS) if d.startswith((kind + "_", "old_" + kind + "_"))], default=0)
+
+
 def open_tasks():
-    """what is needed, one entry per network, the kinds in turn"""
+    """what is needed, one entry per network, the kinds in turn; first the kind whose last start is the longest ago"""
     lists = []
-    for kind in KINDS:
+    for kind in sorted(KINDS, key=served):
         seen = {}
         for t in needs(kind): seen.setdefault(name(t), t)
         lists.append(list(seen.values()))
