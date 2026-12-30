@@ -14,12 +14,21 @@ KINDS, MOST = ("reservoir", "unet", "diffusion", "fno"), int(os.environ.get("MOS
 PRIVATE = 6
 JOB = os.environ["SLURM_JOB_ID"]
 LONG, SHORT = 240, 150                                               # minutes: short jobs fit into gaps of the queue
-END = float(os.environ.get("SLURM_JOB_END_TIME", time.time() + 60 * SHORT)) - 480
+CLOCK = {"end": float(os.environ.get("SLURM_JOB_END_TIME", time.time() + 60 * SHORT)), "asked": 0.0}
 GPUS = "a100_80|a100_40|h100"                                        # 40 GB: only U-Net and diffusion model, as in Code 157
 LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_trainval.h5"
 
 
 def queue(*a): return subprocess.run(["squeue", "-h", "-u", os.environ["USER"], *a], capture_output=True, text=True, check=True).stdout.split()
+def left():
+    """seconds until 8 minutes before the end of the job, asked again every minute: a job starts with its minimum time (--time-min) and gets more just after its start"""
+    if time.time() - CLOCK["asked"] > 60:
+        CLOCK["asked"] = time.time()
+        try: CLOCK["end"] = time.mktime(time.strptime(subprocess.run(["squeue", "-h", "-j", JOB, "-o", "%e"], capture_output=True, text=True, check=True, timeout=50).stdout.strip(), "%Y-%m-%dT%H:%M:%S"))
+        except (ValueError, OSError, subprocess.SubprocessError): pass                                  # no answer: the last known end
+    return CLOCK["end"] - 480 - time.time()
+
+
 def small_gpu():
     """True on a GPU with less than 70 GB"""
     o = subprocess.run([sys.executable, "-c", "import torch; print(torch.cuda.get_device_properties(0).total_memory)"], capture_output=True, text=True, check=True).stdout
@@ -51,7 +60,7 @@ def claim(small=False):
     alive = queue("-t", "R", "-o", "%A")
     for t in open_tasks():
         if small and t[0] in ("fno", "reservoir"): continue
-        if t[0] == "reservoir" and END - time.time() < 10800: continue                                  # its largest single steps need a long job
+        if t[0] == "reservoir" and left() < 10800: continue                                  # its largest single steps need a long job
         d = f"{LOCKS}/{name(t)}"
         if os.path.isdir(d):
             j = owner(t)
@@ -73,15 +82,15 @@ def run(args, checkpoint=None, program=None, env=None):
     stamp = lambda: os.path.getmtime(checkpoint) if checkpoint and os.path.exists(checkpoint) else None
     last = stamp()
     while p.poll() is None:
-        time.sleep(10); now = stamp(); left = END - time.time(); fresh = now is not None and now != last
+        time.sleep(10); now = stamp(); rest = left(); fresh = now is not None and now != last
         if fresh:
             if last is not None and now - last < 7200: gap = 1.05 * (now - last)
             last = now
-        if left < 0 or (fresh and left < gap):
+        if rest < 0 or (fresh and rest < gap):
             os.killpg(p.pid, signal.SIGTERM)
             try: p.wait(60)
             except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL); p.wait()
-            print(f"stopped with {left / 60:.0f} minutes left", flush=True); return False
+            print(f"stopped with {rest / 60:.0f} minutes left", flush=True); return False
     if p.returncode: raise RuntimeError(f"{args} ended with code {p.returncode}")
     return True
 
@@ -119,12 +128,12 @@ def more_jobs(leaving):
 
 
 if __name__ == "__main__":
-    os.makedirs(LOCKS, exist_ok=True); leaving = 1; small = small_gpu(); print("GPU below 70 GB" if small else "large GPU", flush=True); more_jobs(0)                                             # also replaces cancelled jobs
+    os.makedirs(LOCKS, exist_ok=True); leaving = 1; time.sleep(90); small = small_gpu(); print("GPU below 70 GB" if small else "large GPU", flush=True); more_jobs(0)                                             # also replaces cancelled jobs
     try:
-        while END - time.time() > 2700:
+        while left() > 2700:
             t = claim(small)
             if t is None: print("no free network left", flush=True); break
-            print(f"--- {name(t)}, sampling {t[4]}, {(END - time.time()) / 60:.0f} minutes left", flush=True)
+            print(f"--- {name(t)}, sampling {t[4]}, {left() / 60:.0f} minutes left", flush=True)
             try: finished = work(t)
             except RuntimeError as e:
                 with open(f"{ROOT}/failed.txt", "a") as f: f.write(f"{name(t)} job {JOB}: {e}\n")
