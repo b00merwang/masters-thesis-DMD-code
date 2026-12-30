@@ -10,7 +10,7 @@ import h5py
 import numpy as np
 import torch
 
-sys.path.insert(0, "../sol_159")
+sys.path[:0] = [".", "../sol_159"]
 import local_edmd as le  # noqa: E402
 from data import load_runs, load_stats  # noqa: E402
 from forecast157h import load as load_unet  # noqa: E402
