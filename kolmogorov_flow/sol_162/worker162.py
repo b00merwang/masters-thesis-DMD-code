@@ -101,7 +101,7 @@ def more_jobs(leaving):
     have = len(queue("-n", "kf162_work", "-o", "%A")) - leaving; want = min(MOST, len(open_tasks()))
     for _ in range(max(0, want - have)):
         long = [x for x in queue("-n", "kf162_work", "-t", "PD", "-o", "%l") if x == "4:00:00"]              # one long job always waits
-        print("new job", subprocess.run(["sbatch", "--parsable", "--gres=gpu:1", "--constraint=a100_80|h100", f"--time={SHORT if long else LONG}", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), flush=True)
+        print("new job", subprocess.run(["sbatch", "--parsable", "--gres=gpu:1", "--constraint=a100_80|h100", f"--time={SHORT if long else LONG}", f"--time-min={75 if long else LONG}", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), flush=True)
 
 
 if __name__ == "__main__":
