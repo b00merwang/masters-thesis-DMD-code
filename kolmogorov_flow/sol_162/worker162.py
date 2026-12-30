@@ -10,7 +10,8 @@ import time
 
 from select162 import ROOT, fno_file, folder, needs, score
 
-KINDS, MOST = ("reservoir", "unet", "diffusion", "fno"), int(os.environ.get("MOST", 6))
+KINDS, MOST = ("reservoir", "unet", "diffusion", "fno"), int(os.environ.get("MOST", 10))
+PRIVATE = 6
 JOB = os.environ["SLURM_JOB_ID"]
 LONG, SHORT = 240, 150                                               # minutes: short jobs fit into gaps of the queue
 END = float(os.environ.get("SLURM_JOB_END_TIME", time.time() + 60 * SHORT)) - 480
@@ -100,15 +101,17 @@ def work(t):
 
 
 def more_jobs(leaving):
-    """as many jobs as there are networks to work on, at most MOST"""
+    """as many jobs as there are networks to work on, at most MOST; up to PRIVATE of them on idle GPUs of other groups (general/private: can be cancelled by the owners)"""
     have = len(queue("-n", "kf162_work", "-o", "%A")) - leaving; want = min(MOST, len(open_tasks()))
     for _ in range(max(0, want - have)):
-        long = [x for x in queue("-n", "kf162_work", "-t", "PD", "-o", "%l") if x == "4:00:00"]              # one long job always waits
-        print("new job", subprocess.run(["sbatch", "--parsable", "--gres=gpu:1", "--constraint=a100_80|h100", f"--time={SHORT if long else LONG}", f"--time-min={75 if long else LONG}", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), flush=True)
+        if len(queue("-n", "kf162_work", "-q", "private", "-o", "%A")) < PRIVATE: how = ["-p", "general", "-q", "private", "--time=1440", "--time-min=75"]
+        elif [x for x in queue("-n", "kf162_work", "-t", "PD", "-o", "%l") if x == "4:00:00"]: how = [f"--time={SHORT}", "--time-min=75"]
+        else: how = [f"--time={LONG}", f"--time-min={LONG}"]                                           # one long job always waits in the public queue
+        print("new job", subprocess.run(["sbatch", "--parsable", *how, "--gres=gpu:1", "--constraint=a100_80|h100", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), *how, flush=True)
 
 
 if __name__ == "__main__":
-    os.makedirs(LOCKS, exist_ok=True); leaving = 1
+    os.makedirs(LOCKS, exist_ok=True); leaving = 1; more_jobs(0)                                             # also replaces cancelled jobs
     try:
         while END - time.time() > 2700:
             t = claim()
