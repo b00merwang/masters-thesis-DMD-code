@@ -33,13 +33,16 @@ def best(h, m=4):
     s = h[0].flatten(1).std(1); return h[0][s.argsort(descending=True)[:m]].numpy()
 
 
+def keep(name, y): o[name] = best(y)
+
+
 # U-Net without noise: five networks averaged; inner fields of the first
 c = json.load(open("runs157h/choice157h.json")); print(c.get("name")); F = []
 for q, f in enumerate(c["models"]):
     net = load_unet(f); hooks = []
     if q == 0:
-        for d, blocks in enumerate(net.net.down): hooks.append(blocks[-1].register_forward_hook(lambda m, x, y, d=d: o.create_dataset(f"unet/down{d}", data=best(y))))
-        for d, blocks in enumerate(net.net.up): hooks.append(blocks[-1].register_forward_hook(lambda m, x, y, d=d: o.create_dataset(f"unet/up{3 - d}", data=best(y))))
+        for d, blocks in enumerate(net.net.down): hooks.append(blocks[-1].register_forward_hook(lambda m, x, y, d=d: keep(f"unet/down{d}", y)))
+        for d, blocks in enumerate(net.net.up): hooks.append(blocks[-1].register_forward_hook(lambda m, x, y, d=d: keep(f"unet/up{3 - d}", y)))
     d = net(cond) * st["dstd"] + st["dmean"]; F.append(n + d); [h.remove() for h in hooks]
 o["unet/forecast"] = torch.stack(F).mean(0)[0].numpy(); print("U-Net: error %.4f, one network %.4f (%.0f s)" % (err(torch.stack(F).mean(0)), err(F[0]), time.time() - t0)); o.flush()
 
