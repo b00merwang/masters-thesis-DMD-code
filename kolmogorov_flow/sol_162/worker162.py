@@ -119,12 +119,14 @@ def work(t):
 
 def more_jobs(leaving):
     """as many jobs as there are networks to work on, at most MOST; up to PRIVATE of them on idle GPUs of other groups (general/private: can be cancelled by the owners)"""
-    have = len(queue("-n", "kf162_work", "-o", "%A")) - leaving; want = min(MOST, len(open_tasks()))
+    have = len(queue("-n", "kf162_work", "-o", "%A")) - leaving; tasks = open_tasks(); want = min(MOST, len(tasks)); kinds = {t[0] for t in tasks}
+    gpus = GPUS if kinds & {"unet", "diffusion"} else "a100_80|h100"                             # never a job that could not work on anything
     for _ in range(max(0, want - have)):
-        if len(queue("-n", "kf162_work", "-q", "private", "-o", "%A")) < PRIVATE: how = ["-p", "general", "-q", "private", "--time=1440", "--time-min=75"]
+        if kinds == {"reservoir"}: how = [f"--time={LONG}", f"--time-min={LONG}"]
+        elif len(queue("-n", "kf162_work", "-q", "private", "-o", "%A")) < PRIVATE: how = ["-p", "general", "-q", "private", "--time=1440", "--time-min=75"]
         elif [x for x in queue("-n", "kf162_work", "-t", "PD", "-o", "%l") if x == "4:00:00"]: how = [f"--time={SHORT}", "--time-min=75"]
         else: how = [f"--time={LONG}", f"--time-min={LONG}"]                                           # one long job always waits in the public queue
-        print("new job", subprocess.run(["sbatch", "--parsable", *how, "--gres=gpu:1", f"--constraint={GPUS}", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), *how, flush=True)
+        print("new job", subprocess.run(["sbatch", "--parsable", *how, "--gres=gpu:1", f"--constraint={gpus}", "--export=ALL,DO=work", "../sol_162/job162.sbatch"], capture_output=True, text=True, check=True).stdout.strip(), *how, flush=True)
 
 
 if __name__ == "__main__":

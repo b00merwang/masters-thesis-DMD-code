@@ -44,7 +44,8 @@ def fno_score(a, p, seed=1, root=None):
     f = fno_file(a, p, seed, root)
     if not os.path.exists(f): return None
     import h5py
-    with h5py.File(f, "r") as h: return float(h["q"][0, 0])
+    with h5py.File(f, "r") as h: v = float(h["q"][0, 0])
+    return v if math.isfinite(v) else math.inf
 
 
 def fno_needs(q=fno_score, say=lambda *a: None):
@@ -85,7 +86,7 @@ def needs(kind):
     if os.path.exists(final): return []
     if kind == "reservoir":                                          # its rule is in kolmogorov_flow_162_reservoir.m; one job at a time
         d = f"{ROOT}/reservoir"; there = lambda n: os.path.exists(f"{d}/{n}")
-        if not there("frozen_code_162_reservoir.txt") or there("need_cpu.txt") or there("done.txt"): return []
+        if not there("frozen_code_162_reservoir.txt") or there("need_cpu.txt") or there("cpu_job.txt") or there("done.txt"): return []      # cpu_job.txt: the CPU job does all the rest
         if not there("choice_162.mat"): return [(kind, "run", 0, 1, 0)]
         return ([(kind, "final", 0, s, 0) for s in range(1, NS + 1) if not there(f"final_seed{s}.mat")] or [(kind, "finish", 0, 1, 0)])[:1]
     if kind == "fno":

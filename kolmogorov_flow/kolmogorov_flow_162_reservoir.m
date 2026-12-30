@@ -8,6 +8,7 @@
 % 'finish' (average of the 5 seeds). Sizes above C162_MAXN nodes are left to a job with more memory (need_cpu.txt). No test run is read here.
 % Step 1 on CPU nodes, many small jobs side by side (step1_162.sbatch): 'inputs' (the carried fields of run C162_SEED), 'one' (one setting,
 % C162_V, by the same function), 'plan' (lists the settings that step 1 still needs in todo_A.txt; an empty list means that step 1 is complete).
+% Step 2 on CPU nodes (step2_162.sbatch): 'part' (one size, C162_V, and one seed, C162_SEED; the forecasts are saved in parts/ and 'run' averages them).
 % Dry run (C162_DRY=1): a small rank and tiny reservoirs on a given coordinate file.
 clear; clc;
 root = fullfile(userpath,'drive_mirror'); addpath(fullfile(fileparts(mfilename('fullpath')),'sol_162'));
@@ -33,11 +34,14 @@ case 'plan'
 case 'one'
     w = str2double(strsplit(getenv('C162_V'),',')); assert(numel(w) == 3 && all(isfinite(w))); key = sprintf('A|%s',keyOf(w)); g = fullfile(out,'evals'); if ~isfolder(g), mkdir(g); end
     if isKey(Cm,key), fprintf('%s is done\n',key); return; end; n = strrep(keyOf(w),',','_'); v = struct('key',key,'res',evalOne([Nr1 w],lamAll,lamR,lamRc,D,fullfile(g,sprintf('part_%s.mat',n)))); saveAtomic(fullfile(g,sprintf('A_%s.mat',n)),v);
+case 'part'
+    [g1,R1] = gridSearch({rho0,sig0,leak0},ext,@(v) Cm(sprintf('A|%s',keyOf(v)))); [~,v1] = bestCombo(g1,R1); nodes = str2double(getenv('C162_V')); q = str2double(getenv('C162_SEED'));
+    assert(isfinite(nodes) && nodes <= maxN && any(q == 1:NSr)); [~,ok,tf] = seedPart([nodes v1],q,lamAll,D,out); fprintf('%d nodes, seed %d: %d ridge values, fit %.0f s, all %.0f s\n',nodes,q,nnz(ok),tf,toc(T0));
 case 'run'
     [g1,R1] = gridSearch({rho0,sig0,leak0},ext,@(v) cached(Cm,sprintf('A|%s',keyOf(v)),@() evalOne([Nr1 v],lamAll,lamR,lamRc,D),sf)); [q1,v1,l1] = bestCombo(g1,R1); assert(isfinite(q1),'step 1: no finite setting');
     logs = {sprintf('step 1 (seed 1, %d nodes): rho %s x sigma %s x leak %s -> rho %g, sigma %.3g, leak %g, ridge %g, hold-out Q20 %.4f',Nr1,mat2str(g1{1}),mat2str(g1{2},3),mat2str(g1{3},3),v1,l1,q1)}; fprintf('%s (%.0f s)\n',logs{end},toc(T0));
     try
-        [g2,R2] = gridSearch({NrB0},{@(v,dr) extNr(v,dr,NrLo,NrMax,memCap,7*r)},@(v) cached(Cm,sprintf('B|%s|%s',keyOf(v),keyOf(v1)),@() evalAll([v v1],1:NSr,lamAll,lamR,lamRc,D,maxN,capH),sf));
+        [g2,R2] = gridSearch({NrB0},{@(v,dr) extNr(v,dr,NrLo,NrMax,memCap,7*r)},@(v) cached(Cm,sprintf('B|%s|%s',keyOf(v),keyOf(v1)),@() evalAll([v v1],1:NSr,lamAll,lamR,lamRc,D,maxN,capH,out),sf));
     catch e
         if ~strcmp(e.identifier,'c162:size'), rethrow(e); end
         fid = fopen(needF,'w'); fprintf(fid,'%s\n',e.message); fclose(fid); fprintf('%s: left to a job with more memory (%.0f s)\n',e.message,toc(T0)); return
@@ -54,7 +58,7 @@ case 'finish'
     for q = 1:NS, S = load(finalFile(out,q),'v'); tf(q) = S.v.tf; for i = HO, Y5{i} = Y5{i}+S.v.Y{i}/NS; if q <= NSr, Y3{i} = Y3{i}+S.v.Y{i}/NSr; end, end, end
     q3 = hoQ(Y3,D.X,D.FE,D.m,D.s,HO,D.org,20); fprintf('final seeds 1-%d reproduce step 2: %.6f vs %.6f\n',NSr,q3,ch.q3); assert(abs(q3-ch.q3) <= 1e-3*ch.q3,'final fits do not reproduce step 2');
     ch.q = hoQ(Y5,D.X,D.FE,D.m,D.s,HO,D.org,20); ch.tf = tf; logs{end+1} = sprintf('final (%d seeds): hold-out Q20 %.4f; fit %.0f s per seed',NS,ch.q,mean(tf)); fprintf('%s\n',logs{end}); save(fullfile(out,'final_162.mat'),'ch','logs','-v7');
-otherwise, error('set C162_MODE to run, final or finish');
+otherwise, error('set C162_MODE to inputs, plan, one, part, run, final or finish');
 end
 
 % ============================================================== the carried fields in POD coordinates
@@ -143,18 +147,24 @@ end
 function q = scoreOf(K,E,D)
 q = Inf; if isempty(K) || ~all(isfinite(K(:))), return; end; Y = cell(1,numel(D.X)); for i = D.HO, Y{i} = esnFore(K,E,D,i,20); end; q = hoQ(Y,D.X,D.FE,D.m,D.s,D.HO,D.org,20); if ~isfinite(q), q = Inf; end
 end
-function v = evalAll(vv,seeds,lamAll,lamR,lamRc,D,maxN,capH)
-% step 2: forecasts averaged over the seeds, for the whole ridge range; then the ridge rule
+function v = evalAll(vv,seeds,lamAll,lamR,lamRc,D,maxN,capH,out)
+% step 2: forecasts averaged over the seeds, for the whole ridge range; then the ridge rule. Every seed is saved, a stopped job goes on
 if vv(1) > maxN, error('c162:size','%d nodes',vv(1)); end
 nl = numel(lamAll); Ys = cell(nl,1); ok = true(1,nl); tf = zeros(1,numel(seeds)); for a = 1:nl, for i = D.HO, Ys{a}{i} = 0; end, end
 for j = 1:numel(seeds)
-    E = esnMake(vv(1),vv(2),vv(3),vv(4),7*D.r,D.pre,seeds(j)); tic; K = esnFit(E,D.U(D.TRN),lamAll,D.wu,D.r,D.gpu); tf(j) = toc;
-    for a = 1:nl, if ~ok(a) || isempty(K{a}) || ~all(isfinite(K{a}(:))), ok(a) = false; continue; end, for i = D.HO, Ys{a}{i} = Ys{a}{i}+esnFore(K{a},E,D,i,20)/numel(seeds); end, end
-    clear K
+    [Y,o,tf(j)] = seedPart(vv,seeds(j),lamAll,D,out); ok = ok & o; for a = find(ok), for i = D.HO, Ys{a}{i} = Ys{a}{i}+Y{a}{i}/numel(seeds); end, end; clear Y
 end
 q = inf(1,nl); for a = find(ok), q(a) = hoQ(Ys{a},D.X,D.FE,D.m,D.s,D.HO,D.org,20); end; q(~isfinite(q)) = Inf; if max(tf) > 3600*capH, q(:) = Inf; end
 v = lamExtend(@(l) struct('q',q(arrayfun(@(x) li(lamAll,x),l)),'lam',l),lamR,lamRc); v.tf = mean(tf); v.all = q;
 fprintf('   %d nodes, rho %g, sigma %.3g, leak %g, %d seeds: ridge %s, Q20 %s (%.0f s per fit)\n',vv,numel(seeds),mat2str(v.lam),mat2str(v.q,4),mean(tf));
+end
+function [Y,ok,tf] = seedPart(vv,seed,lamAll,D,out)
+% one size and one seed of step 2: hold-out forecasts for every ridge value, saved in parts/
+g = fullfile(out,'parts'); if ~isfolder(g), mkdir(g); end; f = fullfile(g,sprintf('B_%s_s%d.mat',strrep(keyOf(vv),',','_'),seed));
+if isfile(f), L = load(f,'v'); Y = L.v.Y; ok = L.v.ok; tf = L.v.tf; assert(isequal(L.v.vv,vv) && isequal(L.v.lam,lamAll)); return; end
+E = esnMake(vv(1),vv(2),vv(3),vv(4),7*D.r,D.pre,seed); tic; K = esnFit(E,D.U(D.TRN),lamAll,D.wu,D.r,D.gpu); tf = toc; nl = numel(lamAll); ok = true(1,nl); Y = cell(nl,1);
+for a = 1:nl, if isempty(K{a}) || ~all(isfinite(K{a}(:))), ok(a) = false; continue; end, for i = D.HO, Y{a}{i} = esnFore(K{a},E,D,i,20); end, end
+v = struct('vv',vv,'lam',lamAll,'Y',{Y},'ok',ok,'tf',tf); tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'v','-v7.3','-nocompression'); movefile(tmp,f,'f');
 end
 function f = finalFile(out,q), f = fullfile(out,sprintf('final_seed%d.mat',q)); end
 function nv = extNr(v,dr,lo,hi,memCap,ni), nv = v*2^dr; if nv < lo || nv > hi || 2*8*(nv+ni)^2 > memCap, nv = NaN; end, end
