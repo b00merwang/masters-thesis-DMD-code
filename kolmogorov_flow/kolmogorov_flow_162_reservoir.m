@@ -102,8 +102,14 @@ end
 
 % ============================================================== the reservoir (Codes 155 and 157c; training runs side by side, on the GPU if there is one)
 function E = esnMake(Nr,rho,sigma,leak,r,pre,seed)
-rng(seed); W = sprandn(Nr,Nr,0.01); if rho > 0, ev = abs(eigs(W,1,'largestabs','StartVector',ones(Nr,1)/sqrt(Nr),'MaxIterations',1000)); W = W*(rho/ev); else, W = sparse(Nr,Nr); end
+rng(seed); W = sprandn(Nr,Nr,0.01); if rho > 0, W = W*(rho/radius(W)); else, W = sparse(Nr,Nr); end
 E = struct('W',W,'Win',sigma*randn(Nr,r)/sqrt(r),'b',2*rand(Nr,1)-1,'leak',leak,'pre',pre);
+end
+function ev = radius(W)
+% spectral radius, as in Codes 155 and 157c; where eigs does not converge (it then returns NaN), again with a larger subspace
+n = size(W,1); ev = NaN; d = {{},{'SubspaceDimension',100},{'SubspaceDimension',300},{'SubspaceDimension',800}};
+for a = 1:numel(d), if n <= 1000 && a > 1, ev = max(abs(eig(full(W)))); else, ev = abs(eigs(W,1,'largestabs','StartVector',ones(n,1)/sqrt(n),'MaxIterations',1000,d{a}{:})); end, if isfinite(ev), break; end, end
+assert(isfinite(ev) && ev > 0,'no spectral radius');
 end
 function K = esnFit(E,segs,lam,wu,r,gpu)
 % ridge regression of the next state on [reservoir; inputs] for every value in lam, sums over all training runs
@@ -164,7 +170,7 @@ g = fullfile(out,'parts'); if ~isfolder(g), mkdir(g); end; f = fullfile(g,sprint
 if isfile(f), L = load(f,'v'); Y = L.v.Y; ok = L.v.ok; tf = L.v.tf; assert(isequal(L.v.vv,vv) && isequal(L.v.lam,lamAll)); return; end
 E = esnMake(vv(1),vv(2),vv(3),vv(4),7*D.r,D.pre,seed); tic; K = esnFit(E,D.U(D.TRN),lamAll,D.wu,D.r,D.gpu); tf = toc; nl = numel(lamAll); ok = true(1,nl); Y = cell(nl,1);
 for a = 1:nl, if isempty(K{a}) || ~all(isfinite(K{a}(:))), ok(a) = false; continue; end, for i = D.HO, Y{a}{i} = esnFore(K{a},E,D,i,20); end, end
-v = struct('vv',vv,'lam',lamAll,'Y',{Y},'ok',ok,'tf',tf); tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'v','-v7.3','-nocompression'); movefile(tmp,f,'f');
+assert(any(ok),'no ridge value gives a finite fit'); v = struct('vv',vv,'lam',lamAll,'Y',{Y},'ok',ok,'tf',tf); tmp = [f(1:end-4) '_tmp.mat']; save(tmp,'v','-v7.3','-nocompression'); movefile(tmp,f,'f');
 end
 function f = finalFile(out,q), f = fullfile(out,sprintf('final_seed%d.mat',q)); end
 function nv = extNr(v,dr,lo,hi,memCap,ni), nv = v*2^dr; if nv < lo || nv > hi || 2*8*(nv+ni)^2 > memCap, nv = NaN; end, end

@@ -16,6 +16,7 @@ JOB = os.environ["SLURM_JOB_ID"]
 LONG, SHORT = 240, 150                                               # minutes: short jobs fit into gaps of the queue
 CLOCK = {"end": float(os.environ.get("SLURM_JOB_END_TIME", time.time() + 60 * SHORT)), "asked": 0.0}
 GPUS = "a100_80|a100_40|h100"                                        # 40 GB: only U-Net and diffusion model, as in Code 157
+WAIT = float(os.environ.get("WAIT", 20))
 LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_trainval.h5"
 
 
@@ -52,7 +53,7 @@ def open_tasks():
 
 
 def owner(t):
-    try: return open(f"{LOCKS}/{name(t)}/job").read().strip()
+    try: return open(f"{LOCKS}/{name(t)}/job").read().strip() or None                           # empty: just being written
     except FileNotFoundError: return None
 
 
@@ -64,16 +65,19 @@ def claim(small=False):
         d = f"{LOCKS}/{name(t)}"
         if os.path.isdir(d):
             j = owner(t)
+            if j is not None and j not in alive: alive = queue("-t", "R", "-o", "%A")                 # it may have started since the last look
             if j in alive or (j is None and time.time() - os.path.getmtime(d) < 120): continue
             try: os.rename(d, f"{LOCKS}/old_{name(t)}_{JOB}_{time.time_ns()}")
             except OSError: continue
         try: os.mkdir(d)
         except FileExistsError: continue
         with open(d + "/job", "w") as f: f.write(JOB)
-        return t
+        time.sleep(WAIT)
+        if owner(t) == JOB: return t                                                            # two jobs that start together: only the last writer keeps it
 
 
-def release(t): os.rename(f"{LOCKS}/{name(t)}", f"{LOCKS}/old_{name(t)}_{JOB}_{time.time_ns()}")
+def release(t):
+    if owner(t) == JOB: os.rename(f"{LOCKS}/{name(t)}", f"{LOCKS}/old_{name(t)}_{JOB}_{time.time_ns()}")
 
 
 def run(args, checkpoint=None, program=None, env=None):
