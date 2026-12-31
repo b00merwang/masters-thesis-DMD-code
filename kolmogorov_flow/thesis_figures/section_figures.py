@@ -1,4 +1,4 @@
-# Figures of Sections 3, 4, 6, 7 and the operation counts of Section 8, from saved results. No forecast is made here except the toy example.
+# Figures of Sections 4, 6, 7 and the operation counts of Section 8, from saved results. No forecast is made here. The Koopman example of Section 3 is drawn by koopman_toy.py.
 # python section_figures.py <folder with the json files of the results> <folder with curves.json, phase_data.json, spectrum_data.mat, figures_111_data.mat>
 #   <folder of the Code 157 tuning files> <npz of extract_157.py> <cost_table.csv> <output folder>
 import sys, csv, glob, json, os, numpy as np, scipy.io as sio, matplotlib; matplotlib.use("Agg")
@@ -14,18 +14,6 @@ def grid(a,ax="y"): a.grid(axis=ax,color="#e4e3df",lw=.6); a.set_axisbelow(True)
 def sub(n=1,m=1,w=6.5,h=2.9,**k): return plt.subplots(n,m,figsize=(w,h),constrained_layout=True,**k)
 def below(ax,n=1,y=-.24,**k): ax.legend(loc="upper center",bbox_to_anchor=(.5,y),ncol=n,handlelength=2.6,**k)
 pct=lambda v,p:f"{v:g}%"
-
-# ---- Section 3: a map that is linear in (x1, x2, x1^2): x1' = 0.9 x1, x2' = 0.5 x2 + x1^2 (data as in koopman_toy_example.m)
-rng=np.random.default_rng(1); step=lambda x:np.array([.9*x[0],.5*x[1]+x[0]**2]); A,C=[],[]
-for i in range(60):
-    x=2*rng.random(2)-1
-    for t in range(25): A.append(x); x=step(x); C.append(x)
-A,C=np.array(A).T,np.array(C).T; psi=lambda x:np.array([x[0],x[1],x[0]**2]); D=C@np.linalg.pinv(A); K=psi(C)@np.linalg.pinv(psi(A)); assert abs(K-[[.9,0,0],[0,.5,1],[0,0,.81]]).max()<1e-12
-x=np.array([.9,-.6]); tr=[x]; d=[x]; p=psi(x); e=[p]
-for t in range(15): tr.append(step(tr[-1])); d.append(D@d[-1]); e.append(K@e[-1])
-tr,d,e=map(np.array,(tr,d,e)); f,a=sub(1,2,h=2.7); a[0].plot(tr[:,1],color="black",lw=3,alpha=.35,label="true map"); a[0].plot(d[:,1],color=Y,ls=LS[1],lw=1.7,label="DMD"); a[0].plot(e[:,1],"o",color=B,ms=4,label=r"EDMD with $x_1^2$")
-grid(a[0]); a[0].set_xlabel("step"); a[0].set_ylabel(r"$x_2$"); below(a[0],3); th=np.linspace(0,2*np.pi,400); a[1].plot(np.cos(th),np.sin(th),color=grey,lw=.8); a[1].plot([.9,.5,.81],[0]*3,"x",color="black",ms=9,mew=1.4,label="exact")
-w=np.linalg.eigvals(D); a[1].plot(w.real,w.imag,"D",color=Y,ms=5,label="DMD"); w=np.linalg.eigvals(K); a[1].plot(w.real,w.imag,"o",mfc="none",mec=B,ms=8,mew=1.5,label="EDMD"); a[1].set_xlim(.35,1.08); a[1].set_ylim(-.3,.3); a[1].set_xlabel(r"Re $\lambda$"); a[1].set_ylabel(r"Im $\lambda$"); grid(a[1],"both"); below(a[1],3,columnspacing=1); save(f,"koopman_toy")
 
 # ---- Section 4: phase portraits
 PH={p["name"]:p for p in json.load(open(f"{X}/phase_data.json"))}; lab=dict(scalar=("scalar signal","$v$","$dv/dt$"),pulsating=("pulsating flow","$b$","$db/dt$"),periodic=("periodic kinematic flow","$b_1$","$db_1/dt$"),irrational=("irrational kinematic flow","$b_1$","$b_2$"))
