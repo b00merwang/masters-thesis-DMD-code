@@ -9,6 +9,8 @@ from model import EDM, UNet
 
 TRAIN_RUNS = [1, 2, 10, 11, 12, 13, 14, 15]
 
+SAVE_EVERY = int(os.environ.get("SAVE_EVERY", 5000))            # steps between checkpoints; does not change the training
+
 
 def main():
     p = argparse.ArgumentParser()
@@ -55,7 +57,7 @@ def main():
                     pe.mul_(0.999).add_(pm.detach(), alpha=0.001)
             if step % (5 if a.smoke else 1000) == 0:
                 log.append((step, float(loss), done0 + time.time() - t0)); print(f"step {step} loss {float(loss):.4f} {done0 + time.time() - t0:.0f} s", flush=True)
-            if step % (10 if a.smoke else 5000) == 0 and step < steps:
+            if step % (10 if a.smoke else SAVE_EVERY) == 0 and step < steps:
                 torch.save({"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
                             "step": step, "log": log, "seconds": done0 + time.time() - t0, "rng": torch.get_rng_state()}, ck + ".tmp")
                 os.replace(ck + ".tmp", ck)

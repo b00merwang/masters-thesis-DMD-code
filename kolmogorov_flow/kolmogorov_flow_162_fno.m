@@ -9,7 +9,7 @@ root = fullfile(userpath,'drive_mirror'); addpath(fullfile(fileparts(mfilename('
 DRY = strcmp(getenv('C157_DRY'),'1'); MODE = getenv('C157_MODE'); 
 out = fullfile(root,'long_162','fno'); if DRY, out = fullfile(root,'long_162','fno_dry'); end; if ~isfolder(out), mkdir(out); end; ed = fullfile(out,'nets'); if ~isfolder(ed), mkdir(ed); end
 h5 = '/scratch/bhwang10/masters-thesis-DMD-code/kolmogorov_flow/sol_diffusion/kf128_trainval.h5'; if DRY && ~isempty(getenv('C162_H5')), h5 = getenv('C162_H5'); end % Code 156's export
-TRN = [1 2 10 11 12 13 14 15]; HO = [8 9]; NS = 5; maxTr = Inf; ng = 128; H = 40; capH = 24; ckMin = 30;
+TRN = [1 2 10 11 12 13 14 15]; HO = [8 9]; NS = 5; maxTr = Inf; ng = 128; H = 40; capH = 24; ckMin = 10;
 
 cfg = struct('depth',4,'batch',16,'R',4,'lr',1e-3,'proj',128); cfg.gpu = canUseGPU();
 if DRY

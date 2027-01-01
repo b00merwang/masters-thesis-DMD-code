@@ -22,12 +22,12 @@ LOCKS, CARRIED, DATA = f"{ROOT}/locks", f"{ROOT}/kf128_carried.h5", "kf128_train
 
 def queue(*a): return subprocess.run(["squeue", "-h", "-u", os.environ["USER"], *a], capture_output=True, text=True, check=True).stdout.split()
 def left():
-    """seconds until 8 minutes before the end of the job, asked again every minute: a job starts with its minimum time (--time-min) and gets more just after its start"""
+    """seconds until 3 minutes before the end of the job, asked again every minute: a job starts with its minimum time (--time-min) and gets more just after its start"""
     if time.time() - CLOCK["asked"] > 60:
         CLOCK["asked"] = time.time()
         try: CLOCK["end"] = time.mktime(time.strptime(subprocess.run(["squeue", "-h", "-j", JOB, "-o", "%e"], capture_output=True, text=True, check=True, timeout=50).stdout.strip(), "%Y-%m-%dT%H:%M:%S"))
         except (ValueError, OSError, subprocess.SubprocessError): pass                                  # no answer: the last known end
-    return CLOCK["end"] - 480 - time.time()
+    return CLOCK["end"] - 180 - time.time()
 
 
 def small_gpu():
@@ -82,7 +82,7 @@ def release(t):
 
 def run(args, checkpoint=None, program=None, env=None):
     """True if the command finished; False if the time was over"""
-    p = subprocess.Popen([program or sys.executable, *args], start_new_session=True, env=env); last, gap = None, 1900.0
+    p = subprocess.Popen([program or sys.executable, *args], start_new_session=True, env=env); last, gap = None, 700.0
     stamp = lambda: os.path.getmtime(checkpoint) if checkpoint and os.path.exists(checkpoint) else None
     last = stamp()
     while p.poll() is None:
@@ -134,9 +134,10 @@ def more_jobs(leaving):
 
 
 if __name__ == "__main__":
-    os.makedirs(LOCKS, exist_ok=True); leaving = 1; time.sleep(90); small = small_gpu(); print("GPU below 70 GB" if small else "large GPU", flush=True); more_jobs(0)                                             # also replaces cancelled jobs
+    os.environ.setdefault("SAVE_EVERY", "1000")                                                   # a checkpoint every 4 to 7 minutes, so that a job can use its time to the end
+    os.makedirs(LOCKS, exist_ok=True); leaving = 1; time.sleep(15); small = small_gpu(); print("GPU below 70 GB" if small else "large GPU", flush=True); more_jobs(0)                                             # also replaces cancelled jobs
     try:
-        while left() > 2700:
+        while left() > 1500:
             t = claim(small)
             if t is None: print("no free network left", flush=True); break
             print(f"--- {name(t)}, sampling {t[4]}, {left() / 60:.0f} minutes left", flush=True)
