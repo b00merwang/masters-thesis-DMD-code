@@ -82,14 +82,14 @@ def release(t):
 
 def run(args, checkpoint=None, program=None, env=None):
     """True if the command finished; False if the time was over"""
-    p = subprocess.Popen([program or sys.executable, *args], start_new_session=True, env=env); last, gap = None, 700.0
+    p = subprocess.Popen([program or sys.executable, *args], start_new_session=True, env=env); last, gap, mine = None, 700.0, False
     stamp = lambda: os.path.getmtime(checkpoint) if checkpoint and os.path.exists(checkpoint) else None
     last = stamp()
     while p.poll() is None:
         time.sleep(10); now = stamp(); rest = left(); fresh = now is not None and now != last
         if fresh:
-            if last is not None and now - last < 7200: gap = 1.05 * (now - last)
-            last = now
+            if mine: gap = 1.05 * (now - last)                                                  # only between two saves of this job, not since the save of the job before
+            last, mine = now, True
         if rest < 0 or (fresh and rest < gap):
             os.killpg(p.pid, signal.SIGTERM)
             try: p.wait(60)
